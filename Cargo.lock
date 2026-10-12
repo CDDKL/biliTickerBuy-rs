@@ -82,7 +82,9 @@ dependencies = [
 name = "bili-notify"
 version = "0.1.0"
 dependencies = [
- "bili-core",
+ "base64",
+ "bili-http",
+ "bili-testkit",
  "serde",
  "serde_json",
 ]

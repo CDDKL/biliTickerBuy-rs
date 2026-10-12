@@ -220,6 +220,15 @@ impl BiliClient {
                 .send_string(&body.to_string()),
         )
     }
+    /// POST a raw body (e.g. ntfy plain text).
+    pub fn post_body_with(
+        &self,
+        url: &str,
+        body: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<Response> {
+        Self::finish(self.req("POST", url, headers).send_string(body))
+    }
     /// GET and decode JSON.
     pub fn get_json(&self, url: &str) -> Result<Value> {
         self.get(url)?.json()

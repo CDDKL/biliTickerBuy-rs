@@ -5,6 +5,10 @@ edition.workspace = true
 repository.workspace = true
 
 [dependencies]
-bili-core.workspace = true
+bili-http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+base64 = "0.22"
+
+[dev-dependencies]
+bili-testkit.workspace = true
