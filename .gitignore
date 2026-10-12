@@ -31,3 +31,10 @@ test.py
 !app_cmd/config
 # Rust
 /target
+
+# JS workspace (pnpm + vite-plus); `*.json` above is for legacy runtime data
+node_modules
+!package.json
+!tsconfig*.json
+test-results
+playwright-report
