@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license-file = "LICENSE"
+repository = "https://github.com/CDDKL/biliTickerBuy-rs"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+bili-core = { path = "crates/bili-core" }
+bili-auth = { path = "crates/bili-auth" }
+bili-config = { path = "crates/bili-config" }
+bili-notify = { path = "crates/bili-notify" }
+bili-proxy = { path = "crates/bili-proxy" }
+bili-purchase = { path = "crates/bili-purchase" }
