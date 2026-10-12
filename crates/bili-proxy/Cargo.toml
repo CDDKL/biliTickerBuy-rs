@@ -1,0 +1,9 @@
+[package]
+name = "bili-proxy"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+bili-core.workspace = true
+serde.workspace = true
