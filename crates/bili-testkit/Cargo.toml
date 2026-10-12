@@ -8,4 +8,5 @@ description = "Blocking test adapter over wiremock (loopback-only mock of Bilibi
 
 [dependencies]
 wiremock = "0.6"
-tokio = { version = "1", features = ["rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
+serde_json.workspace = true
