@@ -62,7 +62,8 @@ fn time_service_now_uses_calibrated_reference_time() {
 }
 
 #[test]
-fn countdown_now_prefers_bili_date_check() {
+fn countdown_now_prefers_ntp_over_bili_date_check() {
+    // Changed from Python (which preferred the 1s-precision Date header): fire on NTP time.
     let (mut t, _) = util_with(&["a"], ntp(&[]), vec![100.5]);
     t.set_timeoffset("0.25000");
     t.last_bili_check = Some(BiliTimeCheck {
@@ -72,6 +73,10 @@ fn countdown_now_prefers_bili_date_check() {
         status_code: 412,
         source_url: "x".into(),
     });
+    approx(t.countdown_now(), 100.25);
+    assert_eq!(t.countdown_time_source(), "ntp");
+    // NTP failed → fall back to the bili Date check
+    t.set_timeoffset("error");
     approx(t.countdown_now(), 99.75);
     assert_eq!(t.countdown_time_source(), "bili-date");
 }

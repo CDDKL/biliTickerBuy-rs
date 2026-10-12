@@ -241,14 +241,19 @@ impl TimeUtil {
     pub fn now(&self) -> f64 {
         self.clock.now() - self.timeoffset
     }
+    /// NTP-corrected time when NTP succeeded; the coarse (second-precision)
+    /// bili `Date` check is only used when NTP failed.
     pub fn countdown_now(&self) -> f64 {
         match &self.last_bili_check {
-            Some(c) => self.clock.now() - c.offset_center,
-            None => self.now(),
+            Some(c) if !self.ntp_synced() => self.clock.now() - c.offset_center,
+            _ => self.now(),
         }
     }
+    pub fn ntp_synced(&self) -> bool {
+        self.time_source.starts_with("ntp")
+    }
     pub fn countdown_time_source(&self) -> &str {
-        if self.last_bili_check.is_some() {
+        if self.last_bili_check.is_some() && !self.ntp_synced() {
             "bili-date"
         } else {
             &self.time_source
