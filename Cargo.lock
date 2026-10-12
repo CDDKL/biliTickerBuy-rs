@@ -19,6 +19,8 @@ name = "bili-auth"
 version = "0.1.0"
 dependencies = [
  "bili-core",
+ "bili-http",
+ "bili-mock",
  "serde",
  "serde_json",
 ]
