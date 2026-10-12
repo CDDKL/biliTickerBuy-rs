@@ -7,6 +7,7 @@ repository.workspace = true
 [dependencies]
 bili-http.workspace = true
 httpdate = "1"
+rsntp = { version = "4", default-features = false }
 
 [dev-dependencies]
-bili-mock.workspace = true
+bili-testkit.workspace = true

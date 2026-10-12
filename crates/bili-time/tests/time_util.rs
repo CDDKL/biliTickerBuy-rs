@@ -1,6 +1,6 @@
 //! Ports of tests/test_time_util.py plus extra offline cases.
 use bili_http::{BiliClient, Endpoints};
-use bili_mock::{MockResponse, MockServer};
+use bili_testkit::{MockResponse, MockServer};
 use bili_time::*;
 use std::collections::HashMap;
 use std::net::UdpSocket;
@@ -145,13 +145,13 @@ fn ntp_all_fail_gives_error_and_local_source() {
 }
 
 #[test]
-fn bili_check_skips_missing_or_bad_date() {
+fn bili_check_skips_bad_date_and_unreachable() {
     let s = MockServer::start();
     s.mock(
         "GET",
         "/t",
         vec![
-            MockResponse::json("{}"),
+            MockResponse::json("{}").header("Date", "not a date"),
             MockResponse::json("{}").header("Date", "garbage"),
         ],
     );
@@ -161,6 +161,10 @@ fn bili_check_skips_missing_or_bad_date() {
         .compute_bili_time_check(&c, Some(&format!("{}/t", s.url())), 2)
         .is_none());
     assert!(t.last_bili_check.is_none());
+    let dead = BiliClient::new(Endpoints::all("http://127.0.0.1:9"));
+    assert!(t
+        .compute_bili_time_check(&dead, Some("http://127.0.0.1:9/t"), 1)
+        .is_none());
 }
 
 #[test]
@@ -172,8 +176,11 @@ fn sntp_client_talks_to_local_udp_server() {
         let (_, from) = srv.recv_from(&mut buf).unwrap();
         let now = SystemClock.now() + 2.0 + 2_208_988_800.0; // server is 2s ahead
         let mut out = [0u8; 48];
-        out[0] = 0x24;
-        for o in [32usize, 40] {
+        out[0] = 0x24; // LI=0 VN=4 mode=server
+        out[1] = 1; // stratum
+        out[12..16].copy_from_slice(b"LOCL");
+        out[24..32].copy_from_slice(&buf[40..48]); // originate = client transmit
+        for o in [16usize, 32, 40] {
             out[o..o + 4].copy_from_slice(&(now.trunc() as u32).to_be_bytes());
             out[o + 4..o + 8].copy_from_slice(&((now.fract() * 4294967296.0) as u32).to_be_bytes());
         }

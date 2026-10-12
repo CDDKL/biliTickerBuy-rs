@@ -2,7 +2,6 @@
 //!
 //! Offset sign convention (same as Python): `offset = local - reference` seconds.
 use bili_http::BiliClient;
-use std::net::UdpSocket;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -46,7 +45,7 @@ pub trait NtpClient: Send + Sync {
     fn request(&self, server: &str, timeout: Duration) -> Result<NtpResponse, String>;
 }
 
-/// Minimal SNTPv4 client over UDP port 123 (`server` may include `:port`).
+/// SNTP via the `rsntp` crate (`server` may include `:port`).
 pub struct SntpClient;
 impl NtpClient for SntpClient {
     fn request(&self, server: &str, timeout: Duration) -> Result<NtpResponse, String> {
@@ -55,28 +54,12 @@ impl NtpClient for SntpClient {
         } else {
             format!("{server}:123")
         };
-        let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-        sock.set_read_timeout(Some(timeout))
-            .map_err(|e| e.to_string())?;
-        let mut pkt = [0u8; 48];
-        pkt[0] = 0x23; // LI=0, VN=4, Mode=3
-        let t1 = SystemClock.now();
-        sock.send_to(&pkt, &addr).map_err(|e| e.to_string())?;
-        let mut buf = [0u8; 48];
-        let (n, _) = sock.recv_from(&mut buf).map_err(|e| e.to_string())?;
-        let t4 = SystemClock.now();
-        if n < 48 {
-            return Err("short NTP packet".into());
-        }
-        let ts = |o: usize| {
-            let s = u32::from_be_bytes(buf[o..o + 4].try_into().unwrap()) as f64;
-            let f = u32::from_be_bytes(buf[o + 4..o + 8].try_into().unwrap()) as f64 / 4294967296.0;
-            s + f - 2_208_988_800.0
-        };
-        let (t2, t3) = (ts(32), ts(40));
+        let mut c = rsntp::SntpClient::new();
+        c.set_timeout(timeout);
+        let r = c.synchronize(addr.as_str()).map_err(|e| e.to_string())?;
         Ok(NtpResponse {
-            offset: ((t2 - t1) + (t3 - t4)) / 2.0,
-            delay: (t4 - t1) - (t3 - t2),
+            offset: r.clock_offset().as_secs_f64(),
+            delay: r.round_trip_delay().as_secs_f64(),
         })
     }
 }
