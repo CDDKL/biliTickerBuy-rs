@@ -1,6 +1,8 @@
-//! The buy loop (port of `task/buy.py::buy_stream`): wait → prepare → createV2
-//! (retry / re-prepare / terminal) → payment info. Events are pushed to a callback
-//! so CLI and the web API can stream them.
+//! The buy loop (port of `task/buy.py::buy_stream`, with fixes from log diagnosis):
+//! pre-arm (login, project, connection warm-up, time sync) → wait on the
+//! NTP-corrected clock → prepare → createV2 (retry / re-prepare / terminal) →
+//! payment info. Every prepare and createV2 request passes one shared token-bucket
+//! limiter, and throttling responses (900001/412/429) back off exponentially.
 use crate::ctoken::{
     generate_browser_window_state, init_ctoken_state, sim_ctoken_state, BrowserWindowState,
 };
@@ -10,9 +12,10 @@ use crate::page_gate::{
     WaitOptions,
 };
 use crate::payment::{build_payment_result_with_fallback, PaymentResult};
+use crate::throttle::{parse_retry_after, SharedLimiter, ThrottleBackoff};
 use bili_auth::{cookies_header, Cookie};
 use bili_core::ErrorCodes;
-use bili_http::{errno, BiliClient, HttpError};
+use bili_http::{errno, BiliClient, HttpError, Response};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,12 +39,26 @@ pub struct BuyEvent {
     pub countdown: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment: Option<PaymentResult>,
+    /// Stage name + duration for `kind == "timing"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u128>,
 }
 
 fn ev(kind: &'static str, m: impl Into<String>) -> BuyEvent {
     BuyEvent {
         kind,
         message: Some(m.into()),
+        ..Default::default()
+    }
+}
+fn timing(stage: &str, d: Duration, extra: &str) -> BuyEvent {
+    BuyEvent {
+        kind: "timing",
+        message: Some(format!("阶段「{stage}」耗时 {}ms{extra}", d.as_millis())),
+        stage: Some(stage.into()),
+        elapsed_ms: Some(d.as_millis()),
         ..Default::default()
     }
 }
@@ -72,15 +89,26 @@ pub struct PageGateOptions {
     pub poll_interval_seconds: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BuyOptions {
     pub time_start: String,
     pub retry_limit: usize,
     pub batch_size: usize,
+    /// Extra pause after an ordinary failed createV2 attempt.
     pub request_interval: Duration,
+    /// Pause after 100009 (库存不足): keep polling, but at a low rate.
+    pub stock_retry_interval: Duration,
+    /// Base / cap for exponential backoff on 900001 / 412 / 429.
     pub rate_limit_delay: Duration,
+    pub max_backoff: Duration,
+    /// Minimum gap between any two prepare/createV2 requests (token bucket).
+    pub min_request_gap: Duration,
+    /// Share one limiter across several buyers (multi-account on one IP).
+    pub limiter: Option<Arc<SharedLimiter>>,
     pub max_rounds: Option<usize>,
     pub page_gate: Option<PageGateOptions>,
+    /// Run pre-arm checks (login, project, warm-up) before waiting.
+    pub prearm: bool,
 }
 impl Default for BuyOptions {
     fn default() -> Self {
@@ -89,9 +117,14 @@ impl Default for BuyOptions {
             retry_limit: DEFAULT_CREATE_RETRY_LIMIT,
             batch_size: DEFAULT_CREATE_REQUEST_BATCH_SIZE,
             request_interval: Duration::from_millis(1000),
+            stock_retry_interval: Duration::from_millis(1500),
             rate_limit_delay: Duration::from_millis(300),
+            max_backoff: Duration::from_secs(10),
+            min_request_gap: Duration::from_millis(300),
+            limiter: None,
             max_rounds: None,
             page_gate: None,
+            prearm: true,
         }
     }
 }
@@ -127,6 +160,8 @@ impl WaitClock for TimeUtilClock<'_> {
     }
 }
 
+pub type TimeSync<'a> = Box<dyn FnMut() -> Result<String, String> + 'a>;
+
 pub struct Buyer<'a> {
     pub client: &'a BiliClient,
     pub opts: BuyOptions,
@@ -134,8 +169,19 @@ pub struct Buyer<'a> {
     /// Calibrated reference time in ms.
     pub now_ms: Box<dyn Fn() -> i64 + 'a>,
     pub wait_clock: &'a dyn WaitClock,
+    /// Optional NTP sync run during pre-arm; returns a summary for the log.
+    pub time_sync: Option<TimeSync<'a>>,
+    pub limiter: Arc<SharedLimiter>,
     tickets: Map<String, Value>,
     window: BrowserWindowState,
+    backoff: ThrottleBackoff,
+}
+
+enum Sent {
+    Json(Value),
+    NonJson(Response),
+    Throttled(Option<Duration>, String),
+    Failed(String),
 }
 
 impl<'a> Buyer<'a> {
@@ -158,14 +204,22 @@ impl<'a> Buyer<'a> {
         t.insert("buyer_info".into(), json!(buyer.to_string()));
         let deliver = t.get("deliver_info").cloned().unwrap_or(json!({}));
         t.insert("deliver_info".into(), json!(deliver.to_string()));
+        let limiter = opts
+            .limiter
+            .clone()
+            .unwrap_or_else(|| SharedLimiter::every(opts.min_request_gap));
+        let backoff = ThrottleBackoff::new(opts.rate_limit_delay, opts.max_backoff);
         Ok(Self {
             client,
             opts,
             running: Arc::new(AtomicBool::new(true)),
             now_ms,
             wait_clock,
+            time_sync: None,
+            limiter,
             tickets: t,
             window: generate_browser_window_state(),
+            backoff,
         })
     }
 
@@ -176,7 +230,125 @@ impl<'a> Buyer<'a> {
         self.running.load(Ordering::SeqCst)
     }
 
+    /// Rate-limited POST, classified.
+    fn send(&self, url: &str, body: &Value) -> Sent {
+        self.limiter.wait();
+        match self.client.post_json(url, body) {
+            Ok(r) if r.status == 412 => Sent::Throttled(
+                parse_retry_after(r.header("retry-after")),
+                "触发 412 风控".into(),
+            ),
+            Ok(r) => match r.json() {
+                Ok(v) => Sent::Json(v),
+                Err(_) => Sent::NonJson(r),
+            },
+            Err(HttpError::RateLimited(r)) => Sent::Throttled(
+                parse_retry_after(r.header("retry-after")),
+                "请求被限流(HTTP 429)".into(),
+            ),
+            Err(e) => Sent::Failed(e.to_string()),
+        }
+    }
+
+    fn throttle_sleep(
+        &mut self,
+        retry_after: Option<Duration>,
+        what: &str,
+        out: &mut dyn FnMut(BuyEvent),
+    ) {
+        let d = self.backoff.next(retry_after);
+        out(ev(
+            "status",
+            format!(
+                "{what}，退避 {}ms 后继续（连续第 {} 次）",
+                d.as_millis(),
+                self.backoff.streak
+            ),
+        ));
+        std::thread::sleep(d);
+    }
+
+    /// Pre-arm everything that can be done before the sale opens and log stage durations.
+    pub fn prearm(&mut self, out: &mut dyn FnMut(BuyEvent)) -> Result<(), String> {
+        let show = self.client.endpoints.show.clone();
+        let api = self.client.endpoints.api.clone();
+        let pid = self
+            .tickets
+            .get("project_id")
+            .map(value_to_plain)
+            .unwrap_or_default();
+        let t = Instant::now();
+        let nav = self
+            .client
+            .get_json(&format!("{api}/x/web-interface/nav"))
+            .map_err(|e| format!("登录状态检查失败: {e}"))?;
+        if nav.pointer("/data/isLogin") != Some(&json!(true)) {
+            out(ev("error", "登录状态失效，请重新登录"));
+            return Err("登录状态失效，请重新登录".into());
+        }
+        out(timing(
+            "登录检查",
+            t.elapsed(),
+            &format!(
+                "（{}）",
+                nav.pointer("/data/uname")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            ),
+        ));
+        let t = Instant::now();
+        match self.client.get_json(&format!(
+            "{show}/api/ticket/project/getV2?version=134&id={pid}&project_id={pid}"
+        )) {
+            Ok(v) if errno(&v) == Some(0) => {
+                if v.pointer("/data/hotProject") == Some(&json!(true)) {
+                    self.tickets.insert("is_hot_project".into(), json!(true));
+                }
+                out(timing("项目信息", t.elapsed(), ""));
+            }
+            Ok(v) => out(timing(
+                "项目信息",
+                t.elapsed(),
+                &format!("（失败，忽略：{}）", format_status_result("项目详情", &v)),
+            )),
+            Err(e) => out(timing(
+                "项目信息",
+                t.elapsed(),
+                &format!("（失败，忽略：{e}）"),
+            )),
+        }
+        let t = Instant::now();
+        let warm = self.client.get(&format!("{show}/")).map(|r| r.status);
+        out(timing(
+            "连接预热",
+            t.elapsed(),
+            &match warm {
+                Ok(s) => format!("（HTTP {s}）"),
+                Err(e) => format!("（失败，忽略：{e}）"),
+            },
+        ));
+        if let Some(sync) = self.time_sync.as_mut() {
+            let t = Instant::now();
+            let r = sync();
+            out(timing(
+                "时间同步",
+                t.elapsed(),
+                &match r {
+                    Ok(s) => format!("（{s}）"),
+                    Err(e) => format!("（失败，使用本地时间：{e}）"),
+                },
+            ));
+        }
+        Ok(())
+    }
+
     pub fn run(&mut self, out: &mut dyn FnMut(BuyEvent)) -> Result<BuyOutcome, String> {
+        let run_start = Instant::now();
+        if self.opts.prearm {
+            self.prearm(out)?;
+        }
+        out(timing("预热总计", run_start.elapsed(), ""));
+
         // ---- wait / page gate ----
         let pid = self
             .tickets
@@ -205,6 +377,7 @@ impl<'a> Buyer<'a> {
                 page_poll_interval_seconds: g.poll_interval_seconds,
             })
             .unwrap_or_default();
+        let wait_start = Instant::now();
         let ok = wait_until_start(
             self.wait_clock,
             &self.opts.time_start,
@@ -229,6 +402,20 @@ impl<'a> Buyer<'a> {
                 }
             },
         )?;
+        let lateness = parse_beijing_time(&self.opts.time_start)
+            .map(|t| (self.wait_clock.countdown_now() - t as f64) * 1000.0);
+        out(timing(
+            "等待开票",
+            wait_start.elapsed(),
+            &lateness
+                .map(|l| {
+                    format!(
+                        "，开抢时间偏差 {l:+.0}ms（时间源 {}）",
+                        self.wait_clock.time_source()
+                    )
+                })
+                .unwrap_or_default(),
+        ));
         if !ok {
             return Ok(BuyOutcome::PageGateTimeout);
         }
@@ -246,6 +433,7 @@ impl<'a> Buyer<'a> {
             }
             rounds += 1;
             // ---- prepare ----
+            let prep_start = Instant::now();
             let t0 = (self.now_ms)();
             let href = format!("{mall}/neul-next/ticket-renovation/detail.html?id={pid}");
             let state = init_ctoken_state(
@@ -259,46 +447,60 @@ impl<'a> Buyer<'a> {
             );
             out(ev("stage", "开始准备订单"));
             token_payload["token"] = json!(state.snapshot(t0).generate_prepare_ctoken());
-            let prep = match self.client.post_json(
+            let prep = match self.send(
                 &format!("{show}/api/ticket/order/prepare?project_id={pid}"),
                 &token_payload,
             ) {
-                Ok(r) => match r.json() {
-                    Ok(v) => v,
-                    Err(_) => {
-                        out(ev(
-                            "status",
-                            summarize_non_json_response(
-                                "订单准备接口",
-                                r.status,
-                                r.header("content-type"),
-                            ),
-                        ));
-                        self.sleep_interval();
-                        continue;
-                    }
-                },
-                Err(HttpError::RateLimited(_)) => {
-                    std::thread::sleep(self.opts.rate_limit_delay);
+                Sent::Json(v) => {
+                    self.backoff.reset();
+                    v
+                }
+                Sent::Throttled(ra, why) => {
+                    self.throttle_sleep(ra, &format!("订单准备阶段{why}"), out);
+                    continue;
+                }
+                Sent::NonJson(r) => {
                     out(ev(
                         "status",
-                        format_reprepare_reason("订单准备阶段触发 HTTP 429"),
+                        summarize_non_json_response(
+                            "订单准备接口",
+                            r.status,
+                            r.header("content-type"),
+                        ),
                     ));
                     continue;
                 }
-                Err(e) => {
+                Sent::Failed(e) => {
                     out(ev("status", format!("订单准备请求异常: {e}")));
-                    self.sleep_interval();
                     continue;
                 }
             };
             out(ev("status", format_status_result("订单准备结果", &prep)));
+            out(timing("订单准备", prep_start.elapsed(), ""));
+            let perr = errno(&prep).unwrap_or(-1);
+            if let Some(rule) = create_order_terminal_rule(perr).filter(|r| !r.expose_payment_url) {
+                let message = ErrorCodes::append_response_message(perr, rule.message, Some(&prep));
+                out(BuyEvent {
+                    kind: "status",
+                    message: Some(message.clone()),
+                    status: Some(rule.status),
+                    ..Default::default()
+                });
+                return Ok(BuyOutcome::Terminal {
+                    err: perr,
+                    message,
+                    payment: None,
+                });
+            }
+            if is_throttle_code(perr) {
+                self.throttle_sleep(None, &ErrorCodes::format_attempt_result(perr, &prep), out);
+                continue;
+            }
             let Some(order_token) = extract_prepare_token(Some(&prep)) else {
                 out(ev(
                     "status",
                     format_reprepare_reason("订单准备未返回有效 token"),
                 ));
-                self.sleep_interval();
                 continue;
             };
 
@@ -318,7 +520,8 @@ impl<'a> Buyer<'a> {
                     &ctoken,
                     Some(&prep),
                 );
-                while attempt <= batch_end {
+                let mut price_changed = false;
+                while attempt <= batch_end && !price_changed {
                     if !self.is_running() {
                         out(ev("status", "抢票结束"));
                         return Ok(BuyOutcome::Stopped);
@@ -330,75 +533,84 @@ impl<'a> Buyer<'a> {
                         attempt_total: Some(retry_limit),
                         ..Default::default()
                     };
-                    let mut sleep_after = false;
-                    match self.client.post_json(&url, &payload) {
-                        Ok(resp) => match resp.json() {
-                            Ok(ret) => {
-                                let err = errno(&ret).unwrap_or(-1);
-                                outcome.set_response(err, ret.clone());
-                                if is_create_success(&ret, err) {
-                                    out(BuyEvent {
-                                        kind: "success",
-                                        message: Some("创建订单成功".into()),
-                                        attempt_current: Some(attempt),
-                                        attempt_total: Some(retry_limit),
-                                        ..Default::default()
+                    let mut pause = Duration::ZERO;
+                    match self.send(&url, &payload) {
+                        Sent::Json(ret) => {
+                            let err = errno(&ret).unwrap_or(-1);
+                            outcome.set_response(err, ret.clone());
+                            if is_create_success(&ret, err) {
+                                out(BuyEvent {
+                                    kind: "success",
+                                    message: Some("创建订单成功".into()),
+                                    attempt_current: Some(attempt),
+                                    attempt_total: Some(retry_limit),
+                                    ..Default::default()
+                                });
+                                let order_id = extract_order_id(Some(&ret)).unwrap_or(Value::Null);
+                                let (payment, payment_error) =
+                                    build_payment_result_with_fallback(self.client, &order_id);
+                                if let Some(e) = &payment_error {
+                                    out(ev("status", format!("订单已创建，但未获取到支付二维码；该订单可能无需付款，将继续返回订单详情页: {e}")));
+                                }
+                                out(BuyEvent {
+                                    kind: "payment_qr",
+                                    message: payment
+                                        .payment_code_url
+                                        .clone()
+                                        .map(|u| format!("PAYMENT_CODE_URL={u}")),
+                                    status: Some("succeeded"),
+                                    payment: Some(payment.clone()),
+                                    ..Default::default()
+                                });
+                                out(timing("开抢到下单成功", run_start.elapsed(), ""));
+                                return Ok(BuyOutcome::Success {
+                                    order_id,
+                                    payment,
+                                    payment_error,
+                                });
+                            }
+                            out(at(ErrorCodes::format_attempt_result(err, &ret)));
+                            if let Some(rule) = create_order_terminal_rule(err) {
+                                let message = ErrorCodes::append_response_message(
+                                    err,
+                                    rule.message,
+                                    Some(&ret),
+                                );
+                                let payment = rule
+                                    .expose_payment_url
+                                    .then(|| extract_order_id(Some(&ret)))
+                                    .flatten()
+                                    .map(|id| {
+                                        build_payment_result_with_fallback(self.client, &id).0
                                     });
-                                    let order_id =
-                                        extract_order_id(Some(&ret)).unwrap_or(Value::Null);
-                                    let (payment, payment_error) =
-                                        build_payment_result_with_fallback(self.client, &order_id);
-                                    if let Some(e) = &payment_error {
-                                        out(ev("status", format!("订单已创建，但未获取到支付二维码；该订单可能无需付款，将继续返回订单详情页: {e}")));
+                                out(BuyEvent {
+                                    kind: "status",
+                                    message: Some(message.clone()),
+                                    status: Some(rule.status),
+                                    payment: payment.clone(),
+                                    ..Default::default()
+                                });
+                                return Ok(BuyOutcome::Terminal {
+                                    err,
+                                    message,
+                                    payment,
+                                });
+                            }
+                            if is_throttle_code(err) {
+                                self.throttle_sleep(
+                                    None,
+                                    &ErrorCodes::format_attempt_result(err, &ret),
+                                    out,
+                                );
+                            } else {
+                                self.backoff.reset();
+                                match err {
+                                    100051 => {
+                                        out(ev("status", format_reprepare_reason("token过期")));
+                                        reprepare = true;
                                     }
-                                    out(BuyEvent {
-                                        kind: "payment_qr",
-                                        message: payment
-                                            .payment_code_url
-                                            .clone()
-                                            .map(|u| format!("PAYMENT_CODE_URL={u}")),
-                                        status: Some("succeeded"),
-                                        payment: Some(payment.clone()),
-                                        ..Default::default()
-                                    });
-                                    return Ok(BuyOutcome::Success {
-                                        order_id,
-                                        payment,
-                                        payment_error,
-                                    });
-                                }
-                                out(at(ErrorCodes::format_attempt_result(err, &ret)));
-                                if let Some(rule) = create_order_terminal_rule(err) {
-                                    let message = ErrorCodes::append_response_message(
-                                        err,
-                                        rule.message,
-                                        Some(&ret),
-                                    );
-                                    let payment = rule
-                                        .expose_payment_url
-                                        .then(|| extract_order_id(Some(&ret)))
-                                        .flatten()
-                                        .map(|id| {
-                                            build_payment_result_with_fallback(self.client, &id).0
-                                        });
-                                    out(BuyEvent {
-                                        kind: "status",
-                                        message: Some(message.clone()),
-                                        status: Some(rule.status),
-                                        payment: payment.clone(),
-                                        ..Default::default()
-                                    });
-                                    return Ok(BuyOutcome::Terminal {
-                                        err,
-                                        message,
-                                        payment,
-                                    });
-                                }
-                                if err == 100051 {
-                                    out(ev("status", format_reprepare_reason("token过期")));
-                                    reprepare = true;
-                                } else {
-                                    if err == 100034 {
+                                    100009 => pause = self.opts.stock_retry_interval,
+                                    100034 => {
                                         if let Some(pm) = ret.pointer("/data/pay_money").cloned() {
                                             out(ev(
                                                 "status",
@@ -408,44 +620,42 @@ impl<'a> Buyer<'a> {
                                                 ),
                                             ));
                                             self.tickets.insert("pay_money".into(), pm);
+                                            price_changed = true;
                                         }
                                     }
-                                    sleep_after = true;
+                                    _ => pause = self.opts.request_interval,
                                 }
                             }
-                            Err(e) => {
-                                outcome.set_exception(&e);
-                                out(at(summarize_non_json_response(
-                                    "创建订单接口",
-                                    resp.status,
-                                    resp.header("content-type"),
-                                )));
-                            }
-                        },
-                        Err(HttpError::RateLimited(_)) => {
-                            outcome.set_exception("请求被限流(HTTP 429)");
-                            out(at(format!(
-                                "请求被限流(HTTP 429)，延迟 {}ms 后继续",
-                                self.opts.rate_limit_delay.as_millis()
-                            )));
-                            std::thread::sleep(self.opts.rate_limit_delay);
-                            attempt += 1;
-                            continue;
                         }
-                        Err(e) => {
+                        Sent::Throttled(ra, why) => {
+                            outcome.set_exception(&why);
+                            out(at(why.clone()));
+                            self.throttle_sleep(ra, &why, out);
+                        }
+                        Sent::NonJson(r) => {
+                            let m = summarize_non_json_response(
+                                "创建订单接口",
+                                r.status,
+                                r.header("content-type"),
+                            );
+                            outcome.set_exception(&m);
+                            out(at(m));
+                            pause = self.opts.request_interval;
+                        }
+                        Sent::Failed(e) => {
                             outcome.set_exception(&e);
-                            out(at(e.to_string()));
+                            out(at(e));
+                            pause = self.opts.request_interval;
                         }
                     }
                     attempt += 1;
                     if reprepare {
                         break;
                     }
-                    if sleep_after {
-                        self.sleep_interval();
+                    if !pause.is_zero() {
+                        std::thread::sleep(pause);
                     }
                 }
-                // a changed pay_money must be reflected in the next batch payload
             }
             if !reprepare {
                 let reason = format_retry_reason(&outcome);
@@ -454,9 +664,5 @@ impl<'a> Buyer<'a> {
             }
         }
         Ok(BuyOutcome::Stopped)
-    }
-
-    fn sleep_interval(&self) {
-        std::thread::sleep(self.opts.request_interval)
     }
 }

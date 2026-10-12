@@ -110,8 +110,28 @@ pub fn create_order_terminal_rule(err: i64) -> Option<TerminalRule> {
             message: "有重复订单，停止重试",
             expose_payment_url: false,
         },
+        80110656 | 100039 => TerminalRule {
+            status: "failed",
+            message: "活动收摊啦，停止重试",
+            expose_payment_url: false,
+        },
+        100016 => TerminalRule {
+            status: "failed",
+            message: "项目不可售，停止重试",
+            expose_payment_url: false,
+        },
+        100017 => TerminalRule {
+            status: "failed",
+            message: "票种不可售，停止重试",
+            expose_payment_url: false,
+        },
         _ => return None,
     })
+}
+
+/// Response codes that mean "slow down" and get exponential backoff.
+pub fn is_throttle_code(err: i64) -> bool {
+    matches!(err, 900001 | 900002 | 3 | 221)
 }
 
 pub fn extract_response_message(ret: &Value) -> String {

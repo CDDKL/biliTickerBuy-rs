@@ -2,7 +2,9 @@
 pub mod ctoken;
 pub mod flow;
 pub mod helpers;
+pub mod multi;
 pub mod page_gate;
 pub mod payment;
+pub mod throttle;
 
 pub use flow::{BuyEvent, BuyOptions, BuyOutcome, Buyer, PageGateOptions, TimeUtilClock};

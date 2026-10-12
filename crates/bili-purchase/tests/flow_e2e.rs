@@ -36,6 +36,9 @@ fn opts() -> BuyOptions {
         request_interval: Duration::ZERO,
         rate_limit_delay: Duration::ZERO,
         max_rounds: Some(3),
+        stock_retry_interval: Duration::ZERO,
+        min_request_gap: Duration::from_millis(1),
+        prearm: false,
         ..Default::default()
     }
 }
@@ -255,9 +258,11 @@ fn rate_limit_412_and_price_change_are_retried() {
     let (r, ev) = run(&s, opts());
     assert!(matches!(r, BuyOutcome::Success { .. }), "{r:?}");
     let m = msgs(&ev);
-    assert!(m.iter().any(|x| x.contains("订单准备阶段触发 HTTP 429")));
+    assert!(m
+        .iter()
+        .any(|x| x.starts_with("订单准备阶段请求被限流(HTTP 429)，退避")));
     assert!(m.iter().any(|x| x.starts_with("请求被限流(HTTP 429)")));
-    assert!(m.iter().any(|x| x == "创建订单接口触发 412 风控"));
+    assert!(m.iter().any(|x| x == "触发 412 风控"));
     assert!(m.iter().any(|x| x == "更新票价为：128"));
     // the batch after the price update carries the new pay_money
     let last: Value = serde_json::from_str(&s.requests_to(CREATE).last().unwrap().body).unwrap();
