@@ -9,7 +9,7 @@
     "preview": "vp preview",
     "test": "vp test",
     "check": "vp check",
-    "e2e": "playwright test"
+    "e2e": "vp build && playwright test"
   },
   "dependencies": {
     "@vueuse/core": "^14.0.0",
