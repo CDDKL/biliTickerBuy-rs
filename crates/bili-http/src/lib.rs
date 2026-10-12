@@ -180,7 +180,9 @@ impl BiliClient {
         };
         let status = resp.status();
         let mut headers = Vec::new();
-        for name in resp.headers_names() {
+        let mut names = resp.headers_names();
+        names.dedup(); // ureq lists a repeated header (e.g. Set-Cookie) once per occurrence
+        for name in names {
             for v in resp.all(&name) {
                 headers.push((name.clone(), v.to_string()));
             }

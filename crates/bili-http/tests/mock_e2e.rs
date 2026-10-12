@@ -90,3 +90,12 @@ fn transport_error_when_server_absent() {
         Err(HttpError::Transport(_))
     ));
 }
+
+#[test]
+fn repeated_headers_are_collected_once_each() {
+    let s = MockServer::start();
+    s.mock("GET", "/c", vec![MockResponse::json("{}").header("set-cookie", "a=1").header("set-cookie", "b=2")]);
+    let c = BiliClient::new(Endpoints::all(s.url()));
+    let r = c.get(&format!("{}/c", s.url())).unwrap();
+    assert_eq!(r.headers_all("set-cookie"), vec!["a=1", "b=2"]);
+}
