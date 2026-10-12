@@ -1,15 +1,198 @@
 # Rust 重写进度 (Rust rewrite status)
 
 Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `crates/`（Cargo workspace）。
+架构说明见 [architecture.md](architecture.md)。
+
+## 已移植 / 待移植
 
 | Crate | 对应 Python | 已移植 | 待移植 |
 |---|---|---|---|
-| `bili-core` | `util/ErrorCodes.py` | 错误码表、`format_attempt_result` 等 | 公共类型、`util/TimeUtil.py`（时间同步） |
-| `bili-auth` | `util/request/CookieManager.py` | `Account`、`parse_cookie_list`、Cookie header | `cookies.json` KV 存储读写、多账号管理、扫码/短信登录、用户信息拉取 |
-| `bili-config` | `tab/config.py`, `interface/config.py` | 配置 JSON 加载（保留未知字段） | 完整 schema、校验 |
-| `bili-notify` | `util/notifer/*` | Bark / Server酱 Turbo / Server酱³ / Telegram 请求构造 | 实际 HTTP 发送、重复推送循环、ntfy、MeoW、PushPlus、音频提醒 |
-| `bili-proxy` | `util/proxy/*` | 代理列表解析与轮换 | 退避、测试、代理 API 提供方、状态 |
-| `bili-purchase` | `task/*` | 下单返回码分类（成功/重试/重新准备/停止） | prepare/createV2 下单流程、token(`cptoken`)、page gate、HTTP/2 客户端 (`util/h2client`) |
-| `btb-cli` | `main.py`, `app_cmd/*` | `btb errcode`, `--version` | 抢票命令、参数、Web UI（`tab/*`）替代方案 |
+| `bili-core` | `util/ErrorCodes.py` | 错误码表（含 80110656）、`format_attempt_result` | — |
+| `bili-http` | `util/request/BiliRequest.py` | 阻塞 HTTP 客户端、可配置 base URL（`Endpoints`, `BTB_*_BASE`）、429 → `RateLimited`、非 JSON 识别 | HTTP/2 + JA3 指纹客户端、代理、100001 回调 |
+| `bili-time` | `util/TimeUtil.py` | NTP（`rsntp`）低延迟中位数、会员购 Date 校验、倒计时时钟（NTP 优先） | — |
+| `bili-auth` | `CookieManager.py`, `KVDatabase.py`, `interface/auth.py` | 扫码登录（generate/poll）、nav 用户信息、多账号、TinyDB 格式 `cookies.json` | 短信登录（Python 版本身没有） |
+| `bili-purchase` | `task/*`, `cptoken` | ctoken、prepare/createV2 循环、终止规则、支付信息、购票页闸门、倒计时；**新增**：预热阶段计时、共享令牌桶限速、900001/412/429 指数退避+抖动+Retry-After、100009 低频重试、多账号代理分配与同 IP 警告 | 抢票中途定时复检项目、100001 自动刷新、代理 fan-out |
+| `bili-notify` | `util/notifer/*`, `PushPlusUtil.py` | Bark / Server酱 Turbo / Server酱³ / PushPlus / Ntfy / MeoW / Telegram，同步重试 + 后台重发 + join | 音频提醒、Telegram 代理 |
+| `bili-update` | `app_update.py` | GitHub release 选择（PEP 440，`pep440_rs`） | 下载/安装 |
+| `bili-config` | `interface/config.py` | 配置 JSON 读取 | 由选择生成配置、校验、BuyConfig env/CLI 层 |
+| `bili-proxy` | `util/proxy/*` | 代理列表解析与轮换 | 代理 API、测试、冷却 |
+| `bili-testkit` | — | wiremock 阻塞适配器（仅 127.0.0.1） | — |
+| `btb-cli` | `main.py`, `app_cmd/*` | `btb errcode`, `--version` | 抢票命令 |
+| Web UI | `tab/*.py` (Gradio) | — | Vue 3 + TS + Vite（vite-plus）`apps/webui` + axum 本地 API：**未开始**，见下方说明 |
 
-里程碑 1：`cargo build` / `cargo test` 通过 ✅
+### 与 Python 的行为差异（有意为之）
+
+- 倒计时使用 NTP 校正时间；会员购 Date 头（秒级精度）仅在 NTP 失败时使用。
+- 所有 prepare / createV2 请求共用一个令牌桶（默认 ≥300ms 间隔），不再出现 30–50ms 一次的重新准备循环。
+- 900001 / 900002 / 412 / 429 指数退避（基数 `rate_limit_delay`，上限 `max_backoff`，0–25% 抖动，遵守 `Retry-After`）。
+- 80110656 / 100039（活动收摊）、100016（项目不可售）、100017（票种不可售）为终止码。
+- KV 存储不再修复/迁移旧格式文件，非 TinyDB 格式直接报错。
+
+## 测试映射 (Python → Rust)
+
+由 `uv run scripts/test_mapping.py` 生成。
+
+<!-- test-mapping:start -->
+| Python test | Rust test | Status |
+|---|---|---|
+| `test_app_update.py::test_stable_channel_skips_prereleases` | `crates/bili-update/tests/update.rs::stable_channel_skips_prereleases` | ✅ |
+| `test_app_update.py::test_prerelease_channel_selects_newest_version` | `crates/bili-update/tests/update.rs::prerelease_channel_selects_newest_version` | ✅ |
+| `test_bili_request_h2_recovery.py::test_request_retries_once_after_h2_local_protocol_error` | — | ⏳ HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive) |
+| `test_bili_request_h2_recovery.py::test_request_raises_connection_error_after_second_h2_local_protocol_error` | — | ⏳ HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive) |
+| `test_bili_request_h2_recovery.py::test_request_raises_connection_error_after_second_read_timeout` | — | ⏳ HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive) |
+| `test_bili_request_maintenance.py::test_handle_100001_calls_registered_handler` | — | ⏳ 100001 handler hook not ported (flow treats 100001 as retry) |
+| `test_bili_request_maintenance.py::test_handle_100001_ignores_other_errno` | — | ⏳ 100001 handler hook not ported (flow treats 100001 as retry) |
+| `test_bili_request_rate_limit.py::test_request_raises_rate_limit_error` | `crates/bili-http/tests/mock_e2e.rs::request_raises_rate_limit_error` | ✅ |
+| `test_buy_env_vars.py::test_env_applies_when_no_cli` | — | ⏳ BuyConfig env/CLI layering not ported |
+| `test_buy_env_vars.py::test_cli_overrides_env` | — | ⏳ BuyConfig env/CLI layering not ported |
+| `test_buy_env_vars.py::test_defaults_when_nothing_set` | — | ⏳ BuyConfig env/CLI layering not ported |
+| `test_buy_env_vars.py::test_btb_ntfy_url_now_effective_in_buy` | — | ⏳ BuyConfig env/CLI layering not ported |
+| `test_buy_env_vars.py::test_bool_env_applies` | — | ⏳ BuyConfig env/CLI layering not ported |
+| `test_buy_env_vars.py::test_bool_cli_true_overrides_env_absent` | — | ⏳ BuyConfig env/CLI layering not ported |
+| `test_buy_prepare_token.py::test_extract_prepare_token_returns_none_when_missing` | `crates/bili-purchase/tests/helpers.rs::extract_prepare_token_returns_none_when_missing` | ✅ |
+| `test_buy_prepare_token.py::test_extract_prepare_token_returns_string_when_present` | `crates/bili-purchase/tests/helpers.rs::extract_prepare_token_returns_string_when_present` | ✅ |
+| `test_buy_refresh_count.py::test_trigger_after_target_count_then_resets` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_refresh_count.py::test_fetch_not_concurrent_with_create` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_refresh_count.py::test_disabled_when_max_zero` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_refresh_count.py::test_disabled_when_min_greater_than_max` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_refresh_count.py::test_100001_resets_counter` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_refresh_count.py::test_default_config_values` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_reprepare_reason.py::test_format_reprepare_reason_includes_cause` | `crates/bili-purchase/tests/helpers.rs::format_reprepare_reason_includes_cause` | ✅ |
+| `test_buy_time_sync.py::test_prepare_create_request_uses_calibrated_timestamp` | `crates/bili-purchase/tests/helpers.rs::prepare_create_request_uses_calibrated_timestamp` | ✅ |
+| `test_buy_time_sync.py::test_wait_until_start_reports_warmup_failure_without_raising` | `crates/bili-purchase/tests/helpers.rs::wait_until_start_reports_warmup_failure_without_raising` | ✅ |
+| `test_go_ticket_preview.py::test_ticket_preview_appends_buyer_document_type` | — | ⏳ Web UI (go tab) not ported |
+| `test_link_goods.py::test_one_bad_entry_does_not_hide_guests_and_sale_time_is_normalized` | — | ⏳ project/link-goods fetching not ported |
+| `test_link_goods.py::test_date_refresh_includes_matching_guest_even_without_general_tickets` | — | ⏳ project/link-goods fetching not ported |
+| `test_link_goods.py::test_interface_date_selection_retains_child_project_and_link` | — | ⏳ project/link-goods fetching not ported |
+| `test_link_goods.py::test_missing_sale_start_uses_beijing_screen_timestamp` | — | ⏳ project/link-goods fetching not ported |
+| `test_link_goods.py::test_web_config_generation_preserves_guest_ids_and_time` | — | ⏳ project/link-goods fetching not ported |
+| `test_link_goods.py::test_all_dates_keeps_guest_options` | — | ⏳ project/link-goods fetching not ported |
+| `test_link_goods.py::test_guest_config_reaches_order_payload_without_parent_id_substitution` | — | ⏳ project/link-goods fetching not ported |
+| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_includes_direct_when_enabled` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_excludes_direct_when_disabled` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_can_require_configured_proxy` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_runtime_strategy_flows_into_buy_config` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_runtime_uses_default_h2_connections_per_source_ip` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_h2_client_constructor_uses_abstract_client_interface` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_h2_send_forwards_current_headers_and_resets_stale_values` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_replace_proxy_pool_updates_h2_client_options` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_builds_one_create_connection_per_proxy` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_can_use_direct_single_source` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_detects_percent_encoded_create_v2_path` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_prefers_success_from_one_round` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_returns_best_failure_after_one_round` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_prefers_900001_before_other_failures` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_raises_when_all_slots_fail_once` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_login_account_defaults.py::test_resolve_default_account_choice_prefers_active_uid` | `crates/bili-auth/tests/auth.rs::resolve_default_account_choice_prefers_active_uid` | ✅ |
+| `test_login_account_defaults.py::test_resolve_default_account_choice_falls_back_to_first_choice` | `crates/bili-auth/tests/auth.rs::resolve_default_account_choice_falls_back_to_first_choice` | ✅ |
+| `test_notifier_config_params.py::test_defaults_match_first_round` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_config_params.py::test_env_overrides_numeric_params` | — | ⏳ env/CLI/runtime config layering not ported yet |
+| `test_notifier_config_params.py::test_env_invalid_value_falls_back_to_default` | — | ⏳ env/CLI/runtime config layering not ported yet |
+| `test_notifier_config_params.py::test_cli_args_roundtrip_overrides` | — | ⏳ env/CLI/runtime config layering not ported yet |
+| `test_notifier_config_params.py::test_runtime_mapping_overrides` | — | ⏳ env/CLI/runtime config layering not ported yet |
+| `test_notifier_config_params.py::test_create_from_config_passes_timeout_tuple` | — | ⏳ env/CLI/runtime config layering not ported yet |
+| `test_notifier_config_params.py::test_send_message_uses_configured_timeout` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_config_params.py::test_notifier_base_default_timeout_is_module_default` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_config_params.py::test_send_all_sync_honors_configured_retries` | `crates/bili-notify/tests/notify.rs::send_once_sync_exhausts_retries_and_fails` | ✅ |
+| `test_notifier_config_params.py::test_buy_resolves_notify_params_from_config` | — | ⏳ env/CLI/runtime config layering not ported yet |
+| `test_notifier_exit_ordering.py::test_sync_send_runs_before_os_exit` | — | ⏳ process-exit ordering is Python/os._exit specific |
+| `test_notifier_exit_ordering.py::test_sync_send_completes_even_when_daemon_would_be_killed` | — | ⏳ process-exit ordering is Python/os._exit specific |
+| `test_notifier_join_all.py::test_join_all_waits_for_push_to_complete` | `crates/bili-notify/tests/notify.rs::join_all_waits_for_push_and_times_out` | ✅ |
+| `test_notifier_join_all.py::test_join_all_blocks_until_thread_finishes` | `crates/bili-notify/tests/notify.rs::join_all_waits_for_push_and_times_out` | ✅ |
+| `test_notifier_join_all.py::test_join_all_timeout_does_not_block_forever` | `crates/bili-notify/tests/notify.rs::join_all_waits_for_push_and_times_out` | ✅ |
+| `test_notifier_join_all.py::test_join_all_no_notifiers_returns_immediately` | `crates/bili-notify/tests/notify.rs::join_all_waits_for_push_and_times_out` | ✅ |
+| `test_notifier_sync_send.py::test_send_once_sync_succeeds_first_try` | `crates/bili-notify/tests/notify.rs::send_once_sync_succeeds_first_try` | ✅ |
+| `test_notifier_sync_send.py::test_send_once_sync_retries_then_succeeds` | `crates/bili-notify/tests/notify.rs::send_once_sync_retries_then_succeeds` | ✅ |
+| `test_notifier_sync_send.py::test_send_once_sync_exhausts_retries_and_fails` | `crates/bili-notify/tests/notify.rs::send_once_sync_exhausts_retries_and_fails` | ✅ |
+| `test_notifier_sync_send.py::test_send_all_sync_all_success` | `crates/bili-notify/tests/notify.rs::send_all_sync_all_success_all_fail_partial_and_none` | ✅ |
+| `test_notifier_sync_send.py::test_send_all_sync_all_fail` | `crates/bili-notify/tests/notify.rs::send_all_sync_all_success_all_fail_partial_and_none` | ✅ |
+| `test_notifier_sync_send.py::test_send_all_sync_partial` | `crates/bili-notify/tests/notify.rs::send_all_sync_all_success_all_fail_partial_and_none` | ✅ |
+| `test_notifier_sync_send.py::test_send_all_sync_no_notifiers` | `crates/bili-notify/tests/notify.rs::send_all_sync_all_success_all_fail_partial_and_none` | ✅ |
+| `test_notifier_sync_send.py::test_ntfy_send_has_timeout` | — | ⏳ per-channel timeout tests: timeouts are applied once on the shared HTTP agent |
+| `test_notifier_sync_send.py::test_serverchan_turbo_has_timeout` | — | ⏳ per-channel timeout tests: timeouts are applied once on the shared HTTP agent |
+| `test_notifier_sync_send.py::test_serverchan3_has_timeout` | — | ⏳ per-channel timeout tests: timeouts are applied once on the shared HTTP agent |
+| `test_notifier_sync_send.py::test_bark_has_timeout` | — | ⏳ per-channel timeout tests: timeouts are applied once on the shared HTTP agent |
+| `test_notifier_sync_send.py::test_pushplus_has_timeout` | — | ⏳ per-channel timeout tests: timeouts are applied once on the shared HTTP agent |
+| `test_notifier_sync_send.py::test_non_2xx_raises_and_triggers_retry` | `crates/bili-notify/tests/notify.rs::send_once_sync_retries_then_succeeds` | ✅ |
+| `test_notifier_sync_send.py::test_resolve_timeout_from_config` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_sync_send.py::test_resolve_timeout_falls_back_on_invalid` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_sync_send.py::test_notifier_uses_configured_timeout` | — | ⏳ per-channel timeout tests: timeouts are applied once on the shared HTTP agent |
+| `test_notifier_sync_send.py::test_resolve_notify_retry_params_from_config` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_sync_send.py::test_resolve_notify_retry_params_fallback` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_sync_send.py::test_notifier_config_cli_defaults` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_telegram.py::test_telegram_default_timeout` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_telegram.py::test_telegram_uses_configured_timeout` | `crates/bili-notify/tests/notify.rs::telegram_payload_and_timeout` | ✅ |
+| `test_notifier_telegram.py::test_telegram_http_proxy_passed` | — | ⏳ telegram HTTP proxy not ported (proxy layer pending) |
+| `test_notifier_telegram.py::test_create_from_config_registers_telegram_with_global_timeout` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
+| `test_notifier_telegram.py::test_ntfy_and_telegram_both_registered_and_covered_by_send_all_sync` | `crates/bili-notify/tests/notify.rs::send_all_sync_all_success_all_fail_partial_and_none` | ✅ |
+| `test_notifier_ui_advanced_params.py::test_config_tab_imports` | — | ⏳ Web UI (config tab) not ported |
+| `test_notifier_ui_advanced_params.py::test_notify_advanced_callbacks_write_correct_db_keys` | — | ⏳ Web UI (config tab) not ported |
+| `test_notifier_ui_advanced_params.py::test_notify_advanced_callbacks_reject_invalid_values` | — | ⏳ Web UI (config tab) not ported |
+| `test_page_gate.py::test_normalize_given_mobile_ticket_link_removes_tracking_parameters` | `crates/bili-purchase/tests/helpers.rs::normalize_given_mobile_ticket_link_removes_tracking_parameters` | ✅ |
+| `test_page_gate.py::test_normalize_desktop_ticket_link_to_mobile_page` | `crates/bili-purchase/tests/helpers.rs::normalize_desktop_ticket_link_to_mobile_page` | ✅ |
+| `test_page_gate.py::test_page_check_uses_mobile_page_and_detects_immediate_buy_button` | `crates/bili-purchase/tests/helpers.rs::page_check_uses_mobile_page_and_detects_immediate_buy_button` | ✅ |
+| `test_page_gate.py::test_page_check_uses_mobile_page_state_when_html_is_a_client_shell` | `crates/bili-purchase/tests/helpers.rs::page_check_uses_mobile_page_state_when_html_is_a_client_shell` | ✅ |
+| `test_page_gate.py::test_no_start_time_waits_for_the_button_before_returning` | `crates/bili-purchase/tests/helpers.rs::no_start_time_waits_for_the_button_before_returning` | ✅ |
+| `test_page_gate.py::test_page_gate_timeout_prevents_the_buy_flow_from_continuing` | `crates/bili-purchase/tests/helpers.rs::page_gate_timeout_prevents_the_buy_flow_from_continuing` | ✅ |
+| `test_page_gate.py::test_page_gate_settings_are_loaded_and_forwarded_to_cli` | — | ⏳ BuyConfig/CLI args not ported yet |
+| `test_payment_result_fields.py::test_build_payment_result_contains_order_and_code_urls` | `crates/bili-purchase/tests/helpers.rs::build_payment_result_contains_order_and_code_urls` | ✅ |
+| `test_payment_result_fields.py::test_build_payment_result_with_fallback_keeps_order_detail_url` | `crates/bili-purchase/tests/helpers.rs::build_payment_result_with_fallback_keeps_order_detail_url` | ✅ |
+| `test_payment_result_fields.py::test_collect_payment_fields_from_event_reads_new_fields` | `crates/bili-purchase/tests/helpers.rs::payment_result_serializes_ui_fields (event → JSON fields)` | ✅ |
+| `test_project_ticket_renovation.py::test_ticket_renovation_link_extracts_project_id` | — | ⏳ new mall project API normalisation not ported |
+| `test_project_ticket_renovation.py::test_new_ticket_renovation_payload_normalizes_camel_case_ticket_fields` | — | ⏳ new mall project API normalisation not ported |
+| `test_project_ticket_renovation.py::test_new_ticket_renovation_ticket_list_produces_order_option` | — | ⏳ new mall project API normalisation not ported |
+| `test_proxy_api_provider.py::test_build_proxy_api_url_preserves_existing_provider_demo_params` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_build_proxy_api_url_fills_blank_known_params_only` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_detect_proxy_api_profile_by_common_provider_hosts` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_build_proxy_api_request_adds_profile_specific_missing_params` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_build_proxy_api_request_does_not_add_params_for_unknown_provider` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_youdaili_success_response_as_http_proxy` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_youdaili_success_response_as_socks_proxy` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_standard_url` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_host_port_user_pass` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_object_fields` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_merges_auth_fields_with_proxy_field` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_for_socks5_url` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_extracts_plain_lines` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_extracts_csv_like_rows` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_walks_nested_provider_payloads` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_accepts_json_list_root` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_auto_defaults_bare_proxy_to_http` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_auto_keeps_explicit_proxy_scheme` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_extracts_more_proxy_fields_and_ttl_metadata` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_accepts_xml_payload` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_detects_provider_failure_codes` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_zdaye_success_code_10001_as_success` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_fetch_proxy_api_parses_text_response` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_fetch_proxy_api_result_can_replace_proxy_manager_pool` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_mask_proxy_api_url_redacts_sensitive_query_values` | — | ⏳ proxy API providers not ported |
+| `test_proxy_api_provider.py::test_parse_youdaili_failure_response_raises` | — | ⏳ proxy API providers not ported |
+| `test_settings_ticket_selection.py::test_submit_ticket_id_resets_stale_selection_values` | — | ⏳ Web UI (settings tab) not ported |
+| `test_settings_ticket_selection.py::test_submit_ticket_id_keeps_dates_when_account_data_is_unavailable` | — | ⏳ Web UI (settings tab) not ported |
+| `test_settings_ticket_selection.py::test_has_invalid_index_detects_stale_buyer_selection` | — | ⏳ Web UI (settings tab) not ported |
+| `test_settings_ticket_selection.py::test_submit_all_rejects_ticket_context_from_previous_account` | — | ⏳ Web UI (settings tab) not ported |
+| `test_task_log_controls.py::test_is_task_running_treats_posix_zombie_as_stopped` | — | ⏳ task/process manager (log tab) not ported |
+| `test_task_log_controls.py::test_terminate_task_falls_back_to_process_signal_when_group_denied` | — | ⏳ task/process manager (log tab) not ported |
+| `test_task_log_controls.py::test_terminate_task_returns_message_when_signal_permission_denied` | — | ⏳ task/process manager (log tab) not ported |
+| `test_task_log_controls.py::test_stop_all_running_tasks_stops_only_active_pid_entries` | — | ⏳ task/process manager (log tab) not ported |
+| `test_time_util.py::test_current_time_ms_applies_local_minus_reference_offset` | `crates/bili-time/tests/time_util.rs::current_time_ms_applies_local_minus_reference_offset` | ✅ |
+| `test_time_util.py::test_time_service_now_uses_calibrated_reference_time` | `crates/bili-time/tests/time_util.rs::time_service_now_uses_calibrated_reference_time` | ✅ |
+| `test_time_util.py::test_countdown_now_prefers_bili_date_check` | `crates/bili-time/tests/time_util.rs::countdown_now_prefers_ntp_over_bili_date_check (behaviour changed: NTP first)` | ✅ |
+| `test_time_util.py::test_compute_ntp_sample_uses_low_delay_median` | `crates/bili-time/tests/time_util.rs::compute_ntp_sample_uses_low_delay_median` | ✅ |
+| `test_time_util.py::test_compute_ntp_sample_returns_fast_primary_without_backup_calls` | `crates/bili-time/tests/time_util.rs::compute_ntp_sample_returns_fast_primary_without_backup_calls` | ✅ |
+| `test_time_util.py::test_compute_bili_time_check_parses_http_date` | `crates/bili-time/tests/time_util.rs::compute_bili_time_check_parses_http_date` | ✅ |
+
+**50/146** Python tests have a Rust equivalent.
+<!-- test-mapping:end -->
+
+### 新增测试（Python 未覆盖）
+
+- `bili-purchase/tests/flow_e2e.rs`：完整抢票流程 e2e（成功、重试、token 过期重新准备、100048/100003 终止、412/429/改价、轮次耗尽、defaultBBR、连接失败、购票页闸门放行/超时、停止标志）。
+- `bili-purchase/tests/diagnosis_e2e.rs`：日志诊断回归（900001→100009→80110656 脚本序列、412 突发退避 + Retry-After、无 token 重新准备限速、跨账号共享限速器、预热阶段计时 + 准时开抢、登录失效中止、多账号代理分配）。
+- `bili-purchase/tests/helpers.rs`：ctoken 字节布局、状态模拟、时间解析、格式化、链接校验、购票页错误分支。
+- `bili-auth/tests/auth.rs`：扫码成功/失效/超时/生成重试、nav 去重、TinyDB 读写、非法文件。
+- `bili-time/tests/time_util.rs`：NTP 全部失败、坏 Date 头、对本地 UDP SNTP 服务器的真实 rsntp 往返。
+- `bili-notify/tests/notify.rs`：各渠道 payload、ntfy 认证与非 ASCII 标题、MeoW status 校验。
+- `bili-http/tests/mock_e2e.rs`：cookie/JSON 发送、412 非 JSON、404、连接失败。
+
+所有网络测试只访问 `127.0.0.1`（wiremock 随机端口或本地 UDP），不访问任何线上地址。

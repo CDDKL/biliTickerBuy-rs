@@ -72,13 +72,18 @@ Skill版本：https://github.com/mikumifa/biliTickerSkill
 ```
 Cargo.toml            # workspace
 crates/
-  bili-core/          # 公共类型、错误码
-  bili-auth/          # 登录、cookies、账号
-  bili-config/        # 抢票配置
+  bili-core/          # 错误码、公共类型
+  bili-http/          # HTTP 客户端（base URL 可配置）
+  bili-time/          # NTP / 会员购时间同步
+  bili-auth/          # 扫码登录、cookies.json、多账号
+  bili-purchase/      # 预热、倒计时、prepare/createV2、限速与退避
   bili-notify/        # 推送通知
+  bili-update/        # 版本更新检查
+  bili-config/        # 抢票配置
   bili-proxy/         # 代理池
-  bili-purchase/      # 下单逻辑
+  bili-testkit/       # 测试用 wiremock 适配器（仅 127.0.0.1）
   btb-cli/            # 命令行入口 (bin: btb)
+scripts/              # uv 运行的小工具脚本
 ```
 
-构建与测试：`cargo build && cargo test`。进度见 [docs/rust-rewrite.md](docs/rust-rewrite.md)。
+构建与测试：`cargo build && cargo test`。架构见 [docs/architecture.md](docs/architecture.md)，进度与测试映射见 [docs/rust-rewrite.md](docs/rust-rewrite.md)。

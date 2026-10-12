@@ -1,0 +1,129 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Generate the Python → Rust test mapping table for docs/rust-rewrite.md.
+
+Usage: uv run scripts/test_mapping.py > /dev/null  (rewrites the table in place)
+"""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOC = ROOT / "docs" / "rust-rewrite.md"
+
+# python file → (rust test file, {python test: rust test or None}, note for unmapped)
+P = "crates/bili-purchase/tests/helpers.rs"
+T = "crates/bili-time/tests/time_util.rs"
+N = "crates/bili-notify/tests/notify.rs"
+MAP: dict[str, tuple[str, dict[str, str | None], str]] = {
+    "test_time_util.py": (T, {
+        "test_current_time_ms_applies_local_minus_reference_offset": "current_time_ms_applies_local_minus_reference_offset",
+        "test_time_service_now_uses_calibrated_reference_time": "time_service_now_uses_calibrated_reference_time",
+        "test_countdown_now_prefers_bili_date_check": "countdown_now_prefers_ntp_over_bili_date_check (behaviour changed: NTP first)",
+        "test_compute_ntp_sample_uses_low_delay_median": "compute_ntp_sample_uses_low_delay_median",
+        "test_compute_ntp_sample_returns_fast_primary_without_backup_calls": "compute_ntp_sample_returns_fast_primary_without_backup_calls",
+        "test_compute_bili_time_check_parses_http_date": "compute_bili_time_check_parses_http_date",
+    }, ""),
+    "test_buy_prepare_token.py": (P, {
+        "test_extract_prepare_token_returns_none_when_missing": "extract_prepare_token_returns_none_when_missing",
+        "test_extract_prepare_token_returns_string_when_present": "extract_prepare_token_returns_string_when_present",
+    }, ""),
+    "test_buy_reprepare_reason.py": (P, {"test_format_reprepare_reason_includes_cause": "format_reprepare_reason_includes_cause"}, ""),
+    "test_buy_time_sync.py": (P, {
+        "test_prepare_create_request_uses_calibrated_timestamp": "prepare_create_request_uses_calibrated_timestamp",
+        "test_wait_until_start_reports_warmup_failure_without_raising": "wait_until_start_reports_warmup_failure_without_raising",
+    }, ""),
+    "test_page_gate.py": (P, {
+        "test_normalize_given_mobile_ticket_link_removes_tracking_parameters": "normalize_given_mobile_ticket_link_removes_tracking_parameters",
+        "test_normalize_desktop_ticket_link_to_mobile_page": "normalize_desktop_ticket_link_to_mobile_page",
+        "test_page_check_uses_mobile_page_and_detects_immediate_buy_button": "page_check_uses_mobile_page_and_detects_immediate_buy_button",
+        "test_page_check_uses_mobile_page_state_when_html_is_a_client_shell": "page_check_uses_mobile_page_state_when_html_is_a_client_shell",
+        "test_no_start_time_waits_for_the_button_before_returning": "no_start_time_waits_for_the_button_before_returning",
+        "test_page_gate_timeout_prevents_the_buy_flow_from_continuing": "page_gate_timeout_prevents_the_buy_flow_from_continuing",
+        "test_page_gate_settings_are_loaded_and_forwarded_to_cli": None,
+    }, "BuyConfig/CLI args not ported yet"),
+    "test_payment_result_fields.py": (P, {
+        "test_build_payment_result_contains_order_and_code_urls": "build_payment_result_contains_order_and_code_urls",
+        "test_build_payment_result_with_fallback_keeps_order_detail_url": "build_payment_result_with_fallback_keeps_order_detail_url",
+        "test_collect_payment_fields_from_event_reads_new_fields": "payment_result_serializes_ui_fields (event → JSON fields)",
+    }, ""),
+    "test_bili_request_rate_limit.py": ("crates/bili-http/tests/mock_e2e.rs", {"test_request_raises_rate_limit_error": "request_raises_rate_limit_error"}, ""),
+    "test_login_account_defaults.py": ("crates/bili-auth/tests/auth.rs", {
+        "test_resolve_default_account_choice_prefers_active_uid": "resolve_default_account_choice_prefers_active_uid",
+        "test_resolve_default_account_choice_falls_back_to_first_choice": "resolve_default_account_choice_falls_back_to_first_choice",
+    }, ""),
+    "test_app_update.py": ("crates/bili-update/tests/update.rs", {
+        "test_stable_channel_skips_prereleases": "stable_channel_skips_prereleases",
+        "test_prerelease_channel_selects_newest_version": "prerelease_channel_selects_newest_version",
+    }, ""),
+    "test_notifier_sync_send.py": (N, {
+        "test_send_once_sync_succeeds_first_try": "send_once_sync_succeeds_first_try",
+        "test_send_once_sync_retries_then_succeeds": "send_once_sync_retries_then_succeeds",
+        "test_send_once_sync_exhausts_retries_and_fails": "send_once_sync_exhausts_retries_and_fails",
+        "test_send_all_sync_all_success": "send_all_sync_all_success_all_fail_partial_and_none",
+        "test_send_all_sync_all_fail": "send_all_sync_all_success_all_fail_partial_and_none",
+        "test_send_all_sync_partial": "send_all_sync_all_success_all_fail_partial_and_none",
+        "test_send_all_sync_no_notifiers": "send_all_sync_all_success_all_fail_partial_and_none",
+        "test_non_2xx_raises_and_triggers_retry": "send_once_sync_retries_then_succeeds",
+        "test_resolve_timeout_from_config": "config_defaults_timeouts_and_registration",
+        "test_resolve_timeout_falls_back_on_invalid": "config_defaults_timeouts_and_registration",
+        "test_resolve_notify_retry_params_from_config": "config_defaults_timeouts_and_registration",
+        "test_resolve_notify_retry_params_fallback": "config_defaults_timeouts_and_registration",
+        "test_notifier_config_cli_defaults": "config_defaults_timeouts_and_registration",
+    }, "per-channel timeout tests: timeouts are applied once on the shared HTTP agent"),
+    "test_notifier_telegram.py": (N, {
+        "test_telegram_default_timeout": "config_defaults_timeouts_and_registration",
+        "test_telegram_uses_configured_timeout": "telegram_payload_and_timeout",
+        "test_create_from_config_registers_telegram_with_global_timeout": "config_defaults_timeouts_and_registration",
+        "test_ntfy_and_telegram_both_registered_and_covered_by_send_all_sync": "send_all_sync_all_success_all_fail_partial_and_none",
+    }, "telegram HTTP proxy not ported (proxy layer pending)"),
+    "test_notifier_join_all.py": (N, {
+        "test_join_all_waits_for_push_to_complete": "join_all_waits_for_push_and_times_out",
+        "test_join_all_blocks_until_thread_finishes": "join_all_waits_for_push_and_times_out",
+        "test_join_all_timeout_does_not_block_forever": "join_all_waits_for_push_and_times_out",
+        "test_join_all_no_notifiers_returns_immediately": "join_all_waits_for_push_and_times_out",
+    }, ""),
+    "test_notifier_config_params.py": (N, {
+        "test_defaults_match_first_round": "config_defaults_timeouts_and_registration",
+        "test_send_message_uses_configured_timeout": "config_defaults_timeouts_and_registration",
+        "test_notifier_base_default_timeout_is_module_default": "config_defaults_timeouts_and_registration",
+        "test_send_all_sync_honors_configured_retries": "send_once_sync_exhausts_retries_and_fails",
+    }, "env/CLI/runtime config layering not ported yet"),
+}
+NOTES = {
+    "test_bili_request_h2_recovery.py": "HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive)",
+    "test_bili_request_maintenance.py": "100001 handler hook not ported (flow treats 100001 as retry)",
+    "test_buy_env_vars.py": "BuyConfig env/CLI layering not ported",
+    "test_buy_refresh_count.py": "periodic project re-check during create not ported",
+    "test_go_ticket_preview.py": "Web UI (go tab) not ported",
+    "test_link_goods.py": "project/link-goods fetching not ported",
+    "test_local_fanout_proxy_strategy.py": "proxy fan-out / h2 not ported",
+    "test_notifier_exit_ordering.py": "process-exit ordering is Python/os._exit specific",
+    "test_notifier_ui_advanced_params.py": "Web UI (config tab) not ported",
+    "test_project_ticket_renovation.py": "new mall project API normalisation not ported",
+    "test_proxy_api_provider.py": "proxy API providers not ported",
+    "test_settings_ticket_selection.py": "Web UI (settings tab) not ported",
+    "test_task_log_controls.py": "task/process manager (log tab) not ported",
+}
+
+rows = ["| Python test | Rust test | Status |", "|---|---|---|"]
+total = ported = 0
+for f in sorted((ROOT / "tests").glob("test_*.py")):
+    names = re.findall(r"^def (test_\w+)", f.read_text(encoding="utf-8"), re.M)
+    rust_file, mapping, note = MAP.get(f.name, ("", {}, NOTES.get(f.name, "")))
+    for n in names:
+        total += 1
+        target = mapping.get(n)
+        if target:
+            ported += 1
+            rows.append(f"| `{f.name}::{n}` | `{rust_file}::{target}` | ✅ |")
+        else:
+            rows.append(f"| `{f.name}::{n}` | — | ⏳ {note or 'pending'} |")
+table = "\n".join(rows) + f"\n\n**{ported}/{total}** Python tests have a Rust equivalent.\n"
+
+start, end = "<!-- test-mapping:start -->", "<!-- test-mapping:end -->"
+doc = DOC.read_text(encoding="utf-8")
+pre, rest = doc.split(start, 1)
+_, post = rest.split(end, 1)
+DOC.write_text(f"{pre}{start}\n{table}{end}{post}", encoding="utf-8")
+print(f"{ported}/{total}")
