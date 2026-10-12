@@ -14,6 +14,7 @@ serde_json = "1"
 thiserror = "1"
 bili-mock = { path = "crates/bili-mock" }
 bili-http = { path = "crates/bili-http" }
+bili-time = { path = "crates/bili-time" }
 bili-core = { path = "crates/bili-core" }
 bili-auth = { path = "crates/bili-auth" }
 bili-config = { path = "crates/bili-config" }
