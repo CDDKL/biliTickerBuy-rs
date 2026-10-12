@@ -16,6 +16,7 @@ bili-testkit = { path = "crates/bili-testkit" }
 bili-http = { path = "crates/bili-http" }
 bili-time = { path = "crates/bili-time" }
 bili-update = { path = "crates/bili-update" }
+bili-project = { path = "crates/bili-project" }
 bili-core = { path = "crates/bili-core" }
 bili-auth = { path = "crates/bili-auth" }
 bili-config = { path = "crates/bili-config" }

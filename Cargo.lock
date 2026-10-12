@@ -96,6 +96,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bili-project"
+version = "0.1.0"
+dependencies = [
+ "bili-auth",
+ "bili-http",
+ "bili-purchase",
+ "bili-testkit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bili-proxy"
 version = "0.1.0"
 dependencies = [
