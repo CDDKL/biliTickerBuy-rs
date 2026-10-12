@@ -65,3 +65,20 @@ Skill版本：https://github.com/mikumifa/biliTickerSkill
 ## ⭐️ Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=mikumifa/biliTickerBuy&type=Date)](https://www.star-history.com/#mikumifa/biliTickerBuy&Date)
+## Rust 重写 (WIP)
+
+仓库正在迁移为 Rust monorepo（Cargo workspace），Python 版本保持原位可用。
+
+```
+Cargo.toml            # workspace
+crates/
+  bili-core/          # 公共类型、错误码
+  bili-auth/          # 登录、cookies、账号
+  bili-config/        # 抢票配置
+  bili-notify/        # 推送通知
+  bili-proxy/         # 代理池
+  bili-purchase/      # 下单逻辑
+  btb-cli/            # 命令行入口 (bin: btb)
+```
+
+构建与测试：`cargo build && cargo test`。进度见 [docs/rust-rewrite.md](docs/rust-rewrite.md)。
