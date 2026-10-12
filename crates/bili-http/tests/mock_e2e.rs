@@ -1,5 +1,5 @@
 use bili_http::{BiliClient, Endpoints, HttpError};
-use bili_mock::{MockResponse, MockServer};
+use bili_testkit::{MockResponse, MockServer};
 use serde_json::json;
 
 fn client(s: &MockServer) -> BiliClient {

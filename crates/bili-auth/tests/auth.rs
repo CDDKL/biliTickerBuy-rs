@@ -1,6 +1,6 @@
 use bili_auth::*;
 use bili_http::{BiliClient, Endpoints};
-use bili_mock::{MockResponse, MockServer};
+use bili_testkit::{MockResponse, MockServer};
 use serde_json::json;
 use std::time::Duration;
 
@@ -111,6 +111,7 @@ fn qr_poll_expired_fails_and_timeout() {
             message: "二维码已失效".into()
         }
     );
+    let (s, c) = setup();
     s.mock(
         "GET",
         "/x/passport-login/web/qrcode/poll",
@@ -177,21 +178,29 @@ fn not_logged_in_and_username_fallback() {
     assert_eq!(fetch_username(&c, &[]), "Not login");
 }
 #[test]
-fn kvstore_repairs_corrupt_and_migrates_flat_files() {
+fn kvstore_roundtrip_and_typed_getters() {
     let dir = tmpdir("kv");
     let p = dir.join("config.json");
-    std::fs::write(&p, "{not json").unwrap();
     let kv = KvStore::open(&p).unwrap();
-    assert!(kv.get("x").is_none());
-    assert!(dir.join("config.json.bak").exists());
-    std::fs::write(&p, r#"{"phone": "138", "flag": "yes", "n": "7"}"#).unwrap();
-    let kv = KvStore::open(&p).unwrap();
-    assert_eq!(kv.get("phone"), Some(json!("138")));
+    kv.insert("phone", json!("138")).unwrap();
+    kv.insert("flag", json!("yes")).unwrap();
+    kv.insert("n", json!("7")).unwrap();
     assert!(kv.get_as_bool("flag", false));
     assert_eq!(kv.get_as_int("n", 0), 7);
     assert_eq!(kv.get_as_int("missing", 3), 3);
     kv.insert("phone", json!("139")).unwrap();
     assert_eq!(KvStore::open(&p).unwrap().get("phone"), Some(json!("139")));
+    kv.remove("phone").unwrap();
+    assert!(KvStore::open(&p).unwrap().get("phone").is_none());
+}
+#[test]
+fn kvstore_rejects_invalid_file() {
+    let dir = tmpdir("kvbad");
+    let p = dir.join("config.json");
+    std::fs::write(&p, "{not json").unwrap();
+    assert!(KvStore::open(&p).is_err());
+    std::fs::write(&p, r#"{"phone": "138"}"#).unwrap();
+    assert!(KvStore::open(&p).is_err());
 }
 #[test]
 fn parses_set_cookie_with_expires_commas() {

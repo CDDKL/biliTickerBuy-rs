@@ -1,0 +1,11 @@
+[package]
+name = "bili-testkit"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+description = "Blocking test adapter over wiremock (loopback-only mock of Bilibili endpoints)"
+
+[dependencies]
+wiremock = "0.6"
+tokio = { version = "1", features = ["rt", "rt-multi-thread"] }

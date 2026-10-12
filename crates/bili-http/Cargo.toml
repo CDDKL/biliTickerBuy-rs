@@ -10,4 +10,4 @@ thiserror.workspace = true
 ureq = { version = "2", features = ["json"] }
 
 [dev-dependencies]
-bili-mock.workspace = true
+bili-testkit.workspace = true
