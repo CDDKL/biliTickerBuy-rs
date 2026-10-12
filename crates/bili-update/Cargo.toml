@@ -1,0 +1,14 @@
+[package]
+name = "bili-update"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+bili-http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+pep440_rs = "0.7"
+
+[dev-dependencies]
+bili-testkit.workspace = true
