@@ -1,0 +1,9 @@
+[package]
+name = "bili-mock"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish = false
+description = "Tiny std-only HTTP mock server bound to 127.0.0.1 for offline e2e tests"
+
+[dependencies]
