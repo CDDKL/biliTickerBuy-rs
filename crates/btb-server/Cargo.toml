@@ -1,0 +1,27 @@
+[package]
+name = "btb-server"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Local HTTP API (axum, 127.0.0.1) behind the Vue Web UI"
+
+[dependencies]
+bili-auth.workspace = true
+bili-core.workspace = true
+bili-http.workspace = true
+bili-notify.workspace = true
+bili-project.workspace = true
+bili-purchase.workspace = true
+bili-time.workspace = true
+bili-update.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[dev-dependencies]
+bili-testkit.workspace = true
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

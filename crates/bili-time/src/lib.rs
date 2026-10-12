@@ -85,6 +85,7 @@ impl BiliTimeCheck {
     }
 }
 
+#[derive(Clone)]
 pub struct TimeUtil {
     pub ntp_servers: Vec<String>,
     pub bili_time_url: String,
