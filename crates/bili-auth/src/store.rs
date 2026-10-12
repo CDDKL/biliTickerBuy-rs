@@ -1,5 +1,5 @@
 //! `cookies.json` / `config.json` key-value store, TinyDB-compatible
-//! (`{"_default": {"1": {"key": k, "value": v}}}`). Port of `util/Storage/KVDatabase.py`.
+//! (`{"_default": {"1": {"key": k, "value": v}}}`). Port of `util/Storage/KVDatabase.py` (without its legacy-file repair/migration).
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -17,22 +17,22 @@ impl KvStore {
         }
     }
 
-    /// Open (and repair, like `_ensure_valid_tinydb_file`) a TinyDB JSON file.
+    /// Open a TinyDB JSON file (created when missing). Invalid files are an error.
     pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref().to_path_buf();
         let docs = if path.is_file() {
             let raw = std::fs::read_to_string(&path)?;
-            let (docs, repaired) = normalize(serde_json::from_str::<Value>(&raw).ok());
-            if repaired {
-                let _ = std::fs::copy(
-                    &path,
-                    path.with_extension(format!(
-                        "{}.bak",
-                        path.extension().and_then(|e| e.to_str()).unwrap_or("")
-                    )),
-                );
+            let v: Value = serde_json::from_str(&raw)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            match v.get("_default") {
+                Some(Value::Object(d)) => d.clone(),
+                _ => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "not a TinyDB file (missing _default table)",
+                    ))
+                }
             }
-            docs
         } else {
             Map::new()
         };
@@ -109,31 +109,5 @@ impl KvStore {
             Some(Value::Number(n)) => n.as_i64().map(|v| v != 0).unwrap_or(default),
             _ => default,
         }
-    }
-}
-
-/// Returns (docs, needs_backup).
-fn normalize(v: Option<Value>) -> (Map<String, Value>, bool) {
-    match v {
-        Some(Value::Object(o)) => {
-            if let Some(Value::Object(d)) = o.get("_default") {
-                if d.keys()
-                    .all(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_digit()))
-                {
-                    return (d.clone(), false);
-                }
-            }
-            if o.is_empty() {
-                return (Map::new(), false);
-            }
-            // flat legacy dict → migrate
-            let docs = o
-                .into_iter()
-                .enumerate()
-                .map(|(i, (k, v))| ((i + 1).to_string(), json!({"key": k, "value": v})))
-                .collect();
-            (docs, true)
-        }
-        _ => (Map::new(), true),
     }
 }
