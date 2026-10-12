@@ -15,7 +15,30 @@ DOC = ROOT / "docs" / "rust-rewrite.md"
 P = "crates/bili-purchase/tests/helpers.rs"
 T = "crates/bili-time/tests/time_util.rs"
 N = "crates/bili-notify/tests/notify.rs"
+PR = "crates/bili-project/tests/project.rs"
+API = "crates/btb-server/tests/api.rs"
 MAP: dict[str, tuple[str, dict[str, str | None], str]] = {
+    "test_link_goods.py": (PR, {
+        "test_one_bad_entry_does_not_hide_guests_and_sale_time_is_normalized": "one_bad_entry_does_not_hide_guests_and_sale_time_is_normalized",
+        "test_date_refresh_includes_matching_guest_even_without_general_tickets": "interface_date_selection_retains_child_project_and_link (date-filtered guest kept with no general screens)",
+        "test_interface_date_selection_retains_child_project_and_link": "interface_date_selection_retains_child_project_and_link",
+        "test_missing_sale_start_uses_beijing_screen_timestamp": "missing_sale_start_uses_beijing_screen_timestamp",
+        "test_web_config_generation_preserves_guest_ids_and_time": "web_config_generation_preserves_guest_ids_and_time",
+        "test_all_dates_keeps_guest_options": "all_dates_keeps_guest_options",
+        "test_guest_config_reaches_order_payload_without_parent_id_substitution": "guest_config_reaches_order_payload_without_parent_id_substitution",
+    }, ""),
+    "test_go_ticket_preview.py": (PR, {"test_ticket_preview_appends_buyer_document_type": "ticket_preview_appends_buyer_document_type"}, ""),
+    "test_notifier_ui_advanced_params.py": (API, {
+        "test_config_tab_imports": "apps/webui/src/views/views.test.ts › SettingsTab loads, edits and saves settings",
+        "test_notify_advanced_callbacks_write_correct_db_keys": "settings_roundtrip_update_and_time (camelCase db keys)",
+        "test_notify_advanced_callbacks_reject_invalid_values": "settings_reject_invalid_values_without_writing",
+    }, ""),
+    "test_settings_ticket_selection.py": (PR, {
+        "test_submit_ticket_id_resets_stale_selection_values": None,
+        "test_submit_ticket_id_keeps_dates_when_account_data_is_unavailable": None,
+        "test_has_invalid_index_detects_stale_buyer_selection": "project_id_extraction_and_validation_errors (out-of-range ticket/buyer index rejected)",
+        "test_submit_all_rejects_ticket_context_from_previous_account": None,
+    }, "Gradio-state specific: Vue resets selection on every query; account-switch context check not ported"),
     "test_time_util.py": (T, {
         "test_current_time_ms_applies_local_minus_reference_offset": "current_time_ms_applies_local_minus_reference_offset",
         "test_time_service_now_uses_calibrated_reference_time": "time_service_now_uses_calibrated_reference_time",
@@ -95,15 +118,11 @@ NOTES = {
     "test_bili_request_maintenance.py": "100001 handler hook not ported (flow treats 100001 as retry)",
     "test_buy_env_vars.py": "BuyConfig env/CLI layering not ported",
     "test_buy_refresh_count.py": "periodic project re-check during create not ported",
-    "test_go_ticket_preview.py": "Web UI (go tab) not ported",
-    "test_link_goods.py": "project/link-goods fetching not ported",
     "test_local_fanout_proxy_strategy.py": "proxy fan-out / h2 not ported",
     "test_notifier_exit_ordering.py": "process-exit ordering is Python/os._exit specific",
-    "test_notifier_ui_advanced_params.py": "Web UI (config tab) not ported",
     "test_project_ticket_renovation.py": "new mall project API normalisation not ported",
     "test_proxy_api_provider.py": "proxy API providers not ported",
-    "test_settings_ticket_selection.py": "Web UI (settings tab) not ported",
-    "test_task_log_controls.py": "task/process manager (log tab) not ported",
+    "test_task_log_controls.py": "POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped)",
 }
 
 rows = ["| Python test | Rust test | Status |", "|---|---|---|"]
@@ -116,7 +135,8 @@ for f in sorted((ROOT / "tests").glob("test_*.py")):
         target = mapping.get(n)
         if target:
             ported += 1
-            rows.append(f"| `{f.name}::{n}` | `{rust_file}::{target}` | ✅ |")
+            ref = target if target.startswith("apps/") else f"{rust_file}::{target}"
+            rows.append(f"| `{f.name}::{n}` | `{ref}` | ✅ |")
         else:
             rows.append(f"| `{f.name}::{n}` | — | ⏳ {note or 'pending'} |")
 table = "\n".join(rows) + f"\n\n**{ported}/{total}** Python tests have a Rust equivalent.\n"

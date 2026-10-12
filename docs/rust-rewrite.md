@@ -18,7 +18,9 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `bili-proxy` | `util/proxy/*` | 代理列表解析与轮换 | 代理 API、测试、冷却 |
 | `bili-testkit` | — | wiremock 阻塞适配器（仅 127.0.0.1） | — |
 | `btb-cli` | `main.py`, `app_cmd/*` | `btb errcode`, `--version` | 抢票命令 |
-| Web UI | `tab/*.py` (Gradio) | — | Vue 3 + TS + Vite（vite-plus）`apps/webui` + axum 本地 API：**未开始**，见下方说明 |
+| `bili-project` | `interface/project.py`, `interface/config.py`, `tab/go.py` 预览 | 活动/票档/购票人/地址查询（getV2、infoByDate、link-goods 嘉宾票）、选择 → 配置生成、实名预览 | 新版 mall `items_detail` 归一化 |
+| `btb-server` | `tab/*.py` 回调 + `app_cmd/*` 任务管理 | axum 本地 API（127.0.0.1）、SSE 实时日志、线程任务 + 共享限速、停止、推送设置/测试、更新检查、校时、静态托管 | 进程级任务隔离、音频提醒 |
+| Web UI | `tab/*.py` (Gradio) | `apps/webui`（Vue 3 + TS，vite-plus）：生成配置 / 操作抢票 / 日志 / 推送设置 / 检查更新 / 常见问题；深色优先 + 浅色切换 | 代理设置页、多日期批量生成、日志文件下载 |
 
 ### 与 Python 的行为差异（有意为之）
 
@@ -60,14 +62,14 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_buy_reprepare_reason.py::test_format_reprepare_reason_includes_cause` | `crates/bili-purchase/tests/helpers.rs::format_reprepare_reason_includes_cause` | ✅ |
 | `test_buy_time_sync.py::test_prepare_create_request_uses_calibrated_timestamp` | `crates/bili-purchase/tests/helpers.rs::prepare_create_request_uses_calibrated_timestamp` | ✅ |
 | `test_buy_time_sync.py::test_wait_until_start_reports_warmup_failure_without_raising` | `crates/bili-purchase/tests/helpers.rs::wait_until_start_reports_warmup_failure_without_raising` | ✅ |
-| `test_go_ticket_preview.py::test_ticket_preview_appends_buyer_document_type` | — | ⏳ Web UI (go tab) not ported |
-| `test_link_goods.py::test_one_bad_entry_does_not_hide_guests_and_sale_time_is_normalized` | — | ⏳ project/link-goods fetching not ported |
-| `test_link_goods.py::test_date_refresh_includes_matching_guest_even_without_general_tickets` | — | ⏳ project/link-goods fetching not ported |
-| `test_link_goods.py::test_interface_date_selection_retains_child_project_and_link` | — | ⏳ project/link-goods fetching not ported |
-| `test_link_goods.py::test_missing_sale_start_uses_beijing_screen_timestamp` | — | ⏳ project/link-goods fetching not ported |
-| `test_link_goods.py::test_web_config_generation_preserves_guest_ids_and_time` | — | ⏳ project/link-goods fetching not ported |
-| `test_link_goods.py::test_all_dates_keeps_guest_options` | — | ⏳ project/link-goods fetching not ported |
-| `test_link_goods.py::test_guest_config_reaches_order_payload_without_parent_id_substitution` | — | ⏳ project/link-goods fetching not ported |
+| `test_go_ticket_preview.py::test_ticket_preview_appends_buyer_document_type` | `crates/bili-project/tests/project.rs::ticket_preview_appends_buyer_document_type` | ✅ |
+| `test_link_goods.py::test_one_bad_entry_does_not_hide_guests_and_sale_time_is_normalized` | `crates/bili-project/tests/project.rs::one_bad_entry_does_not_hide_guests_and_sale_time_is_normalized` | ✅ |
+| `test_link_goods.py::test_date_refresh_includes_matching_guest_even_without_general_tickets` | `crates/bili-project/tests/project.rs::interface_date_selection_retains_child_project_and_link (date-filtered guest kept with no general screens)` | ✅ |
+| `test_link_goods.py::test_interface_date_selection_retains_child_project_and_link` | `crates/bili-project/tests/project.rs::interface_date_selection_retains_child_project_and_link` | ✅ |
+| `test_link_goods.py::test_missing_sale_start_uses_beijing_screen_timestamp` | `crates/bili-project/tests/project.rs::missing_sale_start_uses_beijing_screen_timestamp` | ✅ |
+| `test_link_goods.py::test_web_config_generation_preserves_guest_ids_and_time` | `crates/bili-project/tests/project.rs::web_config_generation_preserves_guest_ids_and_time` | ✅ |
+| `test_link_goods.py::test_all_dates_keeps_guest_options` | `crates/bili-project/tests/project.rs::all_dates_keeps_guest_options` | ✅ |
+| `test_link_goods.py::test_guest_config_reaches_order_payload_without_parent_id_substitution` | `crates/bili-project/tests/project.rs::guest_config_reaches_order_payload_without_parent_id_substitution` | ✅ |
 | `test_local_fanout_proxy_strategy.py::test_task_proxy_list_includes_direct_when_enabled` | — | ⏳ proxy fan-out / h2 not ported |
 | `test_local_fanout_proxy_strategy.py::test_task_proxy_list_excludes_direct_when_disabled` | — | ⏳ proxy fan-out / h2 not ported |
 | `test_local_fanout_proxy_strategy.py::test_task_proxy_list_can_require_configured_proxy` | — | ⏳ proxy fan-out / h2 not ported |
@@ -125,9 +127,9 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_notifier_telegram.py::test_telegram_http_proxy_passed` | — | ⏳ telegram HTTP proxy not ported (proxy layer pending) |
 | `test_notifier_telegram.py::test_create_from_config_registers_telegram_with_global_timeout` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
 | `test_notifier_telegram.py::test_ntfy_and_telegram_both_registered_and_covered_by_send_all_sync` | `crates/bili-notify/tests/notify.rs::send_all_sync_all_success_all_fail_partial_and_none` | ✅ |
-| `test_notifier_ui_advanced_params.py::test_config_tab_imports` | — | ⏳ Web UI (config tab) not ported |
-| `test_notifier_ui_advanced_params.py::test_notify_advanced_callbacks_write_correct_db_keys` | — | ⏳ Web UI (config tab) not ported |
-| `test_notifier_ui_advanced_params.py::test_notify_advanced_callbacks_reject_invalid_values` | — | ⏳ Web UI (config tab) not ported |
+| `test_notifier_ui_advanced_params.py::test_config_tab_imports` | `apps/webui/src/views/views.test.ts › SettingsTab loads, edits and saves settings` | ✅ |
+| `test_notifier_ui_advanced_params.py::test_notify_advanced_callbacks_write_correct_db_keys` | `crates/btb-server/tests/api.rs::settings_roundtrip_update_and_time (camelCase db keys)` | ✅ |
+| `test_notifier_ui_advanced_params.py::test_notify_advanced_callbacks_reject_invalid_values` | `crates/btb-server/tests/api.rs::settings_reject_invalid_values_without_writing` | ✅ |
 | `test_page_gate.py::test_normalize_given_mobile_ticket_link_removes_tracking_parameters` | `crates/bili-purchase/tests/helpers.rs::normalize_given_mobile_ticket_link_removes_tracking_parameters` | ✅ |
 | `test_page_gate.py::test_normalize_desktop_ticket_link_to_mobile_page` | `crates/bili-purchase/tests/helpers.rs::normalize_desktop_ticket_link_to_mobile_page` | ✅ |
 | `test_page_gate.py::test_page_check_uses_mobile_page_and_detects_immediate_buy_button` | `crates/bili-purchase/tests/helpers.rs::page_check_uses_mobile_page_and_detects_immediate_buy_button` | ✅ |
@@ -167,14 +169,14 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_proxy_api_provider.py::test_fetch_proxy_api_result_can_replace_proxy_manager_pool` | — | ⏳ proxy API providers not ported |
 | `test_proxy_api_provider.py::test_mask_proxy_api_url_redacts_sensitive_query_values` | — | ⏳ proxy API providers not ported |
 | `test_proxy_api_provider.py::test_parse_youdaili_failure_response_raises` | — | ⏳ proxy API providers not ported |
-| `test_settings_ticket_selection.py::test_submit_ticket_id_resets_stale_selection_values` | — | ⏳ Web UI (settings tab) not ported |
-| `test_settings_ticket_selection.py::test_submit_ticket_id_keeps_dates_when_account_data_is_unavailable` | — | ⏳ Web UI (settings tab) not ported |
-| `test_settings_ticket_selection.py::test_has_invalid_index_detects_stale_buyer_selection` | — | ⏳ Web UI (settings tab) not ported |
-| `test_settings_ticket_selection.py::test_submit_all_rejects_ticket_context_from_previous_account` | — | ⏳ Web UI (settings tab) not ported |
-| `test_task_log_controls.py::test_is_task_running_treats_posix_zombie_as_stopped` | — | ⏳ task/process manager (log tab) not ported |
-| `test_task_log_controls.py::test_terminate_task_falls_back_to_process_signal_when_group_denied` | — | ⏳ task/process manager (log tab) not ported |
-| `test_task_log_controls.py::test_terminate_task_returns_message_when_signal_permission_denied` | — | ⏳ task/process manager (log tab) not ported |
-| `test_task_log_controls.py::test_stop_all_running_tasks_stops_only_active_pid_entries` | — | ⏳ task/process manager (log tab) not ported |
+| `test_settings_ticket_selection.py::test_submit_ticket_id_resets_stale_selection_values` | — | ⏳ Gradio-state specific: Vue resets selection on every query; account-switch context check not ported |
+| `test_settings_ticket_selection.py::test_submit_ticket_id_keeps_dates_when_account_data_is_unavailable` | — | ⏳ Gradio-state specific: Vue resets selection on every query; account-switch context check not ported |
+| `test_settings_ticket_selection.py::test_has_invalid_index_detects_stale_buyer_selection` | `crates/bili-project/tests/project.rs::project_id_extraction_and_validation_errors (out-of-range ticket/buyer index rejected)` | ✅ |
+| `test_settings_ticket_selection.py::test_submit_all_rejects_ticket_context_from_previous_account` | — | ⏳ Gradio-state specific: Vue resets selection on every query; account-switch context check not ported |
+| `test_task_log_controls.py::test_is_task_running_treats_posix_zombie_as_stopped` | — | ⏳ POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped) |
+| `test_task_log_controls.py::test_terminate_task_falls_back_to_process_signal_when_group_denied` | — | ⏳ POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped) |
+| `test_task_log_controls.py::test_terminate_task_returns_message_when_signal_permission_denied` | — | ⏳ POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped) |
+| `test_task_log_controls.py::test_stop_all_running_tasks_stops_only_active_pid_entries` | — | ⏳ POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped) |
 | `test_time_util.py::test_current_time_ms_applies_local_minus_reference_offset` | `crates/bili-time/tests/time_util.rs::current_time_ms_applies_local_minus_reference_offset` | ✅ |
 | `test_time_util.py::test_time_service_now_uses_calibrated_reference_time` | `crates/bili-time/tests/time_util.rs::time_service_now_uses_calibrated_reference_time` | ✅ |
 | `test_time_util.py::test_countdown_now_prefers_bili_date_check` | `crates/bili-time/tests/time_util.rs::countdown_now_prefers_ntp_over_bili_date_check (behaviour changed: NTP first)` | ✅ |
@@ -182,7 +184,7 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_time_util.py::test_compute_ntp_sample_returns_fast_primary_without_backup_calls` | `crates/bili-time/tests/time_util.rs::compute_ntp_sample_returns_fast_primary_without_backup_calls` | ✅ |
 | `test_time_util.py::test_compute_bili_time_check_parses_http_date` | `crates/bili-time/tests/time_util.rs::compute_bili_time_check_parses_http_date` | ✅ |
 
-**50/146** Python tests have a Rust equivalent.
+**62/146** Python tests have a Rust equivalent.
 <!-- test-mapping:end -->
 
 ### 新增测试（Python 未覆盖）
@@ -194,5 +196,11 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 - `bili-time/tests/time_util.rs`：NTP 全部失败、坏 Date 头、对本地 UDP SNTP 服务器的真实 rsntp 往返。
 - `bili-notify/tests/notify.rs`：各渠道 payload、ntfy 认证与非 ASCII 标题、MeoW status 校验。
 - `bili-http/tests/mock_e2e.rs`：cookie/JSON 发送、412 非 JSON、404、连接失败。
+
+- `bili-project/tests/project.rs`：项目 ID 解析、选择校验错误、完整查询上下文 e2e（运费、展示文案、地址拼接、文件名）。
+- `btb-server/tests/api.rs`：API e2e（扫码登录 → 生成配置 → 抢票成功 + cookie 透传、SSE 回放、校验/错误路径、设置读写与非法值、更新检查、停止任务）。
+- `bili-http/tests/mock_e2e.rs::repeated_headers_are_collected_once_each`：重复 Set-Cookie 不再重复收集（修复 bug）。
+- `apps/webui` Vitest（18）：日志缓冲去重/上限、级别/格式化/过滤、SSE 订阅、API 客户端编码与错误、时间校验、主题切换、各 Tab 组件。
+- `apps/webui/e2e`（Playwright, Chrome, 4）：主题深色优先与切换持久化；扫码登录 → 查询 → 生成配置 → 开抢 → 支付二维码 → 实时日志；推送设置持久化；更新检查 + 常见问题。浏览器拦截所有非 127.0.0.1 请求并断言为空。
 
 所有网络测试只访问 `127.0.0.1`（wiremock 随机端口或本地 UDP），不访问任何线上地址。

@@ -320,3 +320,16 @@ fn stop_task_ends_as_stopped() {
     }
     assert_eq!(status, "stopped");
 }
+
+#[test]
+fn settings_reject_invalid_values_without_writing() {
+    let (_s, api) = setup("settings-invalid");
+    let (st, e) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"notifyRetries": "abc"})),
+    );
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("设置格式错误"), "{e}");
+    assert_eq!(api.call("GET", "/api/settings", None).1["notifyRetries"], 3);
+}

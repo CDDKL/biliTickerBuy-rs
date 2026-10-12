@@ -79,11 +79,16 @@ crates/
   bili-purchase/      # 预热、倒计时、prepare/createV2、限速与退避
   bili-notify/        # 推送通知
   bili-update/        # 版本更新检查
+  bili-project/       # 活动/票档查询与配置生成
+  btb-server/         # Web UI 本地 API（axum, 127.0.0.1, SSE 日志）
   bili-config/        # 抢票配置
   bili-proxy/         # 代理池
   bili-testkit/       # 测试用 wiremock 适配器（仅 127.0.0.1）
   btb-cli/            # 命令行入口 (bin: btb)
+apps/webui/           # Vue 3 + TS Web UI（pnpm + vite-plus）
 scripts/              # uv 运行的小工具脚本
 ```
+
+Web UI：`vp install && vp run webui#build`，然后 `BTB_WEB_DIST=apps/webui/dist cargo run -p btb-server`，打开 http://127.0.0.1:7860 。
 
 构建与测试：`cargo build && cargo test`。架构见 [docs/architecture.md](docs/architecture.md)，进度与测试映射见 [docs/rust-rewrite.md](docs/rust-rewrite.md)。
