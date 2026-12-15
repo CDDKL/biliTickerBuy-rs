@@ -1,6 +1,6 @@
 # 安装指南
 
-本文档适用于基于上游项目 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造的 `biliTickerBuy-rs`（由本仓库独立发布）。当前版本为 `v0.2.0`。
+本文档适用于基于上游项目 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造的 `biliTickerBuy-rs`（由本仓库独立发布）。当前版本为 `v0.3.0`。
 
 ## 系统要求
 
@@ -41,15 +41,15 @@ biliTickerBuy-<version>-<platform>/
 | macOS | Apple Silicon | `macos-aarch64` | `.tar.gz` |
 | macOS | Intel | `macos-x86_64` | `.tar.gz` |
 
-例如在 Linux x86_64 上下载 `biliTickerBuy-v0.2.0-linux-x86_64.tar.gz`：
+例如在 Linux x86_64 上下载 `biliTickerBuy-v0.3.0-linux-x86_64.tar.gz`：
 
 ```bash
-tar -xzf biliTickerBuy-v0.2.0-linux-x86_64.tar.gz
-cd biliTickerBuy-v0.2.0-linux-x86_64
+tar -xzf biliTickerBuy-v0.3.0-linux-x86_64.tar.gz
+cd biliTickerBuy-v0.3.0-linux-x86_64
 ./start.sh
 ```
 
-Windows 解压 `biliTickerBuy-v0.2.0-windows-x86_64.zip` 后双击 `start.bat`，或在 PowerShell 中运行：
+Windows 解压 `biliTickerBuy-v0.3.0-windows-x86_64.zip` 后双击 `start.bat`，或在 PowerShell 中运行：
 
 ```powershell
 .\btb-server.exe
@@ -74,7 +74,7 @@ http://127.0.0.1:7860
 首次运行如果被 Gatekeeper 拦截，可移除下载隔离属性：
 
 ```bash
-xattr -dr com.apple.quarantine biliTickerBuy-v0.2.0-macos-aarch64
+xattr -dr com.apple.quarantine biliTickerBuy-v0.3.0-macos-aarch64
 ```
 
 ### macOS 双击启动（.app）
@@ -125,7 +125,7 @@ btb
 | 环境变量 | 说明 |
 | --- | --- |
 | `GH_PROXY` | GitHub 下载加速前缀，设为空可禁用代理 |
-| `VERSION` | 指定要安装的版本标签，例如 `v0.2.0`，默认安装最新正式版 |
+| `VERSION` | 指定要安装的版本标签，例如 `v0.3.0`，默认安装最新正式版 |
 | `INSTALL_DIR` | 程序安装目录，默认 `$HOME/.local/share/biliTickerBuy` |
 | `BIN_DIR` | `btb` 启动命令所在目录，默认 `$HOME/.local/bin` |
 
@@ -133,7 +133,7 @@ btb
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CDDKL/biliTickerBuy-rs/main/install.sh |
-  GH_PROXY="" VERSION="v0.2.0" sh
+  GH_PROXY="" VERSION="v0.3.0" sh
 ```
 
 安装脚本默认使用 `https://gh-proxy.org` 作为下载加速前缀；如果失效可以设置 `GH_PROXY=""` 直连，或在 [ghproxy.link](https://ghproxy.link/) 查找其他可用前缀。
