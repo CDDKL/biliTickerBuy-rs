@@ -85,23 +85,9 @@ Note the new default-branch HEAD for the deploy check.
 
 ### 2. Shipping check (frontend only)
 
-Skip this subsection when the repo has **no** frontend/UI surface.
-
-**Has frontend** if any of: `docs/visual-design-plan.md` exists, a web app package (`apps/web`, Nuxt/Next/Vite app), or `AGENTS.md` says so.
-
-#### First Merge that needs a check (script missing)
-
-If `agents/scripts/check-shipping` does not exist (no `.sh` / `.py` / `.mjs` with that stem):
-
-1. Discover how this repo deploys (Vercel, Cloudflare Workers/Pages, GitHub Pages, etc.) from existing config and recent successful production URLs.
-2. Create **`agents/scripts/check-shipping.sh`** (or `.py` run with `uv run`) that exits `0` only when the production (or default-branch) deploy for the just-pushed commit is healthy — e.g. deployment status API + HTTP smoke of the live URL. Prefer project tools already in use; keep the script repo-specific and short.
-3. Document it in `.agents/common-scripts.md` under **Shipping check**.
-4. **Update this continue skill in place** (`.agents/skills/continue/SKILL.md` on the default branch): replace the “First Merge…” instructions with a short “Subsequent Merges” pointer that only runs the script path you created. Prefer committing that skill + script on the default branch in the same Merge when practical.
-
-#### Subsequent Merges (after the script exists)
+This repo has frontend (`apps/webui`, `docs/visual-design-plan.md`). Run the repo-specific check script after pushing to the default branch. It exits `0` only when the `CI` and `Container Image` workflows for the pushed commit succeeded and the published container image manifest is reachable.
 
 ```bash
-# Path filled in on first Merge; example:
 bash "$MAIN_ROOT/agents/scripts/check-shipping.sh"
 ```
 
