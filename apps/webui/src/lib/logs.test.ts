@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { LogEvent } from "./api.ts";
-import { appendEvent, eventLevel, filterEvents, formatEvent, subscribeLogs } from "./logs.ts";
+import {
+  appendEvent,
+  appendEvents,
+  createLogBatcher,
+  eventLevel,
+  filterEvents,
+  formatEvent,
+  subscribeLogs,
+} from "./logs.ts";
 
 const ev = (seq: number, extra: Partial<LogEvent> = {}): LogEvent => ({
   seq,
@@ -23,6 +31,33 @@ describe("appendEvent", () => {
     let l: LogEvent[] = [];
     for (let i = 1; i <= 5; i++) l = appendEvent(l, ev(i), 3);
     expect(l.map((e) => e.seq)).toEqual([3, 4, 5]);
+  });
+  it("appends a batch with one copy, dropping replays and capping once", () => {
+    const initial = [ev(1), ev(2)];
+    const batch = [ev(2), ev(3), ev(2), ev(4), ev(5)];
+    const next = appendEvents(initial, batch, 4);
+    expect(next.map((e) => e.seq)).toEqual([2, 3, 4, 5]);
+    expect(initial.map((e) => e.seq)).toEqual([1, 2]);
+    expect(appendEvents(initial, [ev(1)])).toBe(initial);
+  });
+  it("coalesces pushed events into one batched callback", () => {
+    vi.useFakeTimers();
+    try {
+      const batches: number[][] = [];
+      const batcher = createLogBatcher((batch) => batches.push(batch.map((e) => e.seq)));
+      batcher.push(ev(1));
+      batcher.push(ev(2));
+      batcher.push(ev(3));
+      expect(batches).toEqual([]);
+      vi.advanceTimersByTime(16);
+      expect(batches).toEqual([[1, 2, 3]]);
+      batcher.push(ev(4));
+      batcher.cancel();
+      vi.advanceTimersByTime(16);
+      expect(batches).toEqual([[1, 2, 3]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

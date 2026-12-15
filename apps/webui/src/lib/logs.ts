@@ -2,12 +2,61 @@ import type { LogEvent } from "./api.ts";
 
 export const LOG_CAP = 2000;
 
-/** Append an SSE event, dropping duplicates/out-of-order replays (EventSource reconnects resend). */
+/** Append SSE events in order, dropping duplicates/out-of-order replays and keeping the newest `cap`. */
+export function appendEvents(list: LogEvent[], batch: LogEvent[], cap = LOG_CAP): LogEvent[] {
+  let next = list;
+  let cursor = list.at(-1)?.seq;
+  for (const ev of batch) {
+    if (cursor !== undefined && ev.seq <= cursor) continue;
+    if (next === list) next = list.slice();
+    next.push(ev);
+    cursor = ev.seq;
+  }
+  if (next.length <= cap) return next;
+  return next.slice(next.length - cap);
+}
+
+/** Append a single SSE event, dropping duplicates/out-of-order replays (EventSource reconnects resend). */
 export function appendEvent(list: LogEvent[], ev: LogEvent, cap = LOG_CAP): LogEvent[] {
-  const last = list.at(-1);
-  if (last && ev.seq <= last.seq) return list;
-  const next = [...list, ev];
-  return next.length > cap ? next.slice(next.length - cap) : next;
+  return appendEvents(list, [ev], cap);
+}
+
+/** Coalesced batch handles produced by `createLogBatcher`. */
+export interface LogBatcher {
+  /** Buffers one event and schedules a flush when none is pending. */
+  push(ev: LogEvent): void;
+  /** Cancels any scheduled flush and discards buffered events. */
+  cancel(): void;
+}
+
+/** Groups SSE events arriving within one short window so callers render them in a single update. */
+export function createLogBatcher(onBatch: (batch: LogEvent[]) => void, delayMs = 16): LogBatcher {
+  let pending: LogEvent[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Delivers all buffered events to `onBatch` as one batch. */
+  const flush = () => {
+    timer = undefined;
+    if (!pending.length) return;
+    const batch = pending;
+    pending = [];
+    onBatch(batch);
+  };
+
+  return {
+    /** Buffers one event and schedules a flush when none is pending. */
+    push(ev: LogEvent) {
+      pending.push(ev);
+      if (timer === undefined) timer = setTimeout(flush, delayMs);
+    },
+
+    /** Cancels any scheduled flush and discards buffered events. */
+    cancel() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      pending = [];
+    },
+  };
 }
 
 export function eventLevel(ev: LogEvent): "error" | "success" | "warn" | "info" {

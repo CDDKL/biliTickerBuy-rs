@@ -7,7 +7,15 @@ import UInput from "@nuxt/ui/components/Input.vue";
 import USelect from "@nuxt/ui/components/Select.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type LogEvent } from "../lib/api.ts";
-import { appendEvent, eventLevel, filterEvents, formatEvent, subscribeLogs } from "../lib/logs.ts";
+import {
+  appendEvents,
+  createLogBatcher,
+  eventLevel,
+  filterEvents,
+  formatEvent,
+  subscribeLogs,
+  type LogBatcher,
+} from "../lib/logs.ts";
 
 const events = ref<LogEvent[]>([]);
 const state = ref<"connecting" | "open" | "error">("connecting");
@@ -16,6 +24,7 @@ const text = ref("");
 const follow = ref(true);
 const box = ref<HTMLElement | null>(null);
 let stop: (() => void) | undefined;
+let batcher: LogBatcher | undefined;
 
 const STATE_TEXT = { connecting: "连接中", open: "实时", error: "重连中" } as const;
 const STATE_COLOR = { connecting: "info", open: "success", error: "warning" } as const;
@@ -43,14 +52,26 @@ watch(shown, async () => {
   box.value?.scrollTo({ top: box.value.scrollHeight });
 });
 
+/** Clears the visible log list and discards events buffered for the next flush. */
+function clearLogs() {
+  batcher?.cancel();
+  events.value = [];
+}
+
 onMounted(() => {
+  batcher = createLogBatcher((batch) => {
+    events.value = appendEvents(events.value, batch);
+  });
   stop = subscribeLogs(
     api.logStreamUrl(),
-    (ev) => (events.value = appendEvent(events.value, ev)),
+    (ev) => batcher?.push(ev),
     (s) => (state.value = s),
   );
 });
-onBeforeUnmount(() => stop?.());
+onBeforeUnmount(() => {
+  stop?.();
+  batcher?.cancel();
+});
 </script>
 
 <template>
@@ -79,7 +100,7 @@ onBeforeUnmount(() => stop?.());
           variant="outline"
           icon="i-lucide-trash-2"
           label="清屏"
-          @click="events = []"
+          @click="clearLogs"
         />
       </div>
     </UCard>

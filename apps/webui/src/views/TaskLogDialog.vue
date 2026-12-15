@@ -4,7 +4,15 @@ import UModal from "@nuxt/ui/components/Modal.vue";
 import type { ModalProps } from "@nuxt/ui/components/Modal.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, type LogEvent, type TaskInfo } from "../lib/api.ts";
-import { appendEvent, eventLevel, filterEvents, formatEvent, subscribeLogs } from "../lib/logs.ts";
+import {
+  appendEvents,
+  createLogBatcher,
+  eventLevel,
+  filterEvents,
+  formatEvent,
+  subscribeLogs,
+  type LogBatcher,
+} from "../lib/logs.ts";
 
 const props = defineProps<{ task: TaskInfo }>();
 const emit = defineEmits<{ close: [] }>();
@@ -13,6 +21,7 @@ const events = ref<LogEvent[]>([]);
 const state = ref<"connecting" | "open" | "error">("connecting");
 const box = ref<HTMLElement | null>(null);
 let stop: (() => void) | undefined;
+let batcher: LogBatcher | undefined;
 let disposed = false;
 
 const STATE_TEXT = { connecting: "连接中", open: "实时", error: "重连中" } as const;
@@ -48,15 +57,18 @@ function onOpenChange(open: boolean) {
 onMounted(async () => {
   try {
     const initial = await api.logs(props.task.id);
-    for (const ev of initial) events.value = appendEvent(events.value, ev);
+    events.value = appendEvents(events.value, initial);
   } catch {
     // Live SSE below can still populate the dialog if the snapshot request fails.
   }
   if (disposed) return;
+  batcher = createLogBatcher((batch) => {
+    events.value = appendEvents(events.value, batch);
+  });
   stop = subscribeLogs(
     api.logStreamUrl(props.task.id),
     (ev) => {
-      if (ev.task_id === props.task.id) events.value = appendEvent(events.value, ev);
+      if (ev.task_id === props.task.id) batcher?.push(ev);
     },
     (s) => (state.value = s),
   );
@@ -65,6 +77,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true;
   stop?.();
+  batcher?.cancel();
 });
 </script>
 
