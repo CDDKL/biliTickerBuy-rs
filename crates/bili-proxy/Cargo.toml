@@ -7,3 +7,8 @@ repository.workspace = true
 [dependencies]
 bili-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+url = "2"
+ureq = "2"
+regex = "1"
+percent-encoding = "2"
