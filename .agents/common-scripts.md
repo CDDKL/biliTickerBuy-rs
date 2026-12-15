@@ -50,8 +50,18 @@ When: manually testing the Web UI against the Rust server.
 
 ```bash
 pnpm exec vp run webui#dev   # Web UI dev server
-cargo run -p btb-server      # Rust API server on http://127.0.0.1:7860
+cargo run -p btb-server      # Rust API server (starts at 127.0.0.1:7860, increments when busy)
 ```
+
+### Package macOS .app
+
+When: building a double-clickable `biliTickerBuy.app` from the current checkout.
+
+```bash
+assets/macos/package-macos-app.sh --build
+```
+
+Defaults to `/Applications/biliTickerBuy.app` when writable, otherwise `~/Applications/biliTickerBuy.app`; pass `--dest <path>` to override.
 
 ### Shipping check
 

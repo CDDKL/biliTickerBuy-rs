@@ -305,7 +305,7 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route(
             "/health",
-            get(|| async { Json(json!({"ok": true, "version": VERSION})) }),
+            get(|| async { Json(json!({"ok": true, "app": "biliTickerBuy", "version": VERSION})) }),
         )
         .route("/auth/state", get(auth_state))
         .route("/auth/qr", post(qr_start))

@@ -246,7 +246,7 @@ fi
 echo "[biliTickerBuy] 安装完成：$INSTALL_DIR"
 echo "[biliTickerBuy] 当前版本：$VERSION"
 echo "[biliTickerBuy] 启动命令：$LAUNCHER_PATH"
-echo "[biliTickerBuy] 运行后访问：http://127.0.0.1:7860"
+echo "[biliTickerBuy] 运行后访问终端输出的地址（默认从 http://127.0.0.1:7860 起，端口被占用时自动顺延）"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *)

@@ -27,7 +27,7 @@ biliTickerBuy-<version>-<platform>/
 └── LICENSE
 ```
 
-`btb-server` 默认监听 `127.0.0.1:7860`，并会自动查找可执行文件同级的 `web/` 目录提供前端页面。数据文件（`cookies.json`、`config.json`、`tasks.json`、`configs/`）默认写入启动时的当前工作目录。
+`btb-server` 默认从 `127.0.0.1:7860` 起尝试监听；如果端口已被其他程序占用，会自动向后顺延到 `7861`、`7862` 等空闲端口，并以实际输出的地址为准。它会自动查找可执行文件同级的 `web/` 目录提供前端页面。数据文件（`cookies.json`、`config.json`、`tasks.json`、`configs/`）默认写入启动时的当前工作目录。
 
 ## 方法一：下载预构建版本
 
@@ -76,6 +76,25 @@ http://127.0.0.1:7860
 ```bash
 xattr -dr com.apple.quarantine biliTickerBuy-v0.1.0-macos-aarch64
 ```
+
+### macOS 双击启动（.app）
+
+在 macOS 上可以把程序打包成 `.app` 应用，双击即可启动本地服务并打开浏览器，不需要打开终端。在仓库根目录执行：
+
+```bash
+# --build 会先构建 Web UI 与 Rust release 二进制；已有构建产物时可省略
+assets/macos/package-macos-app.sh --build
+```
+
+脚本默认把应用安装到 `/Applications/biliTickerBuy.app`（目录不可写时回退到 `~/Applications/biliTickerBuy.app`），也可以用 `--dest <路径>` 指定安装位置。
+
+- 运行时数据固定使用 `~/.local/share/biliTickerBuy`，已有的 `config.json`、`cookies.json`、`tasks.json`、`configs/` 会直接复用，不会被覆盖。
+- 应用本身是原生 macOS 程序：启动后在 Dock 显示应用图标，并在菜单栏显示状态图标；点击 Dock 图标或菜单栏图标中的“打开管理页面”会重新打开 Web UI。
+- 启动时会通过 `Contents/Resources/app-launcher.sh` 在后台启动 `Contents/Resources/btb-server`，从 `127.0.0.1:7860` 起检测端口，若被其他应用占用则自动向后顺延到空闲端口，自动打开对应地址的浏览器页面，不会抢占已有应用的端口。
+- 重复双击会先检测已运行的本应用实例（记录在 `~/Library/Logs/biliTickerBuy/server.port`，并通过系统监听端口列表检查 7860 起的端口范围），只打开浏览器页面，不会重复启动；仅识别带有 `biliTickerBuy` 健康标识的实例，不会误连其他占用 7860 的程序。
+- 日志写入 `~/Library/Logs/biliTickerBuy/server.log` 和 `~/Library/Logs/biliTickerBuy/launcher.log`，服务 PID 记录在 `~/Library/Logs/biliTickerBuy/server.pid`。
+- 关闭浏览器页面不会停止后台服务；通过菜单栏或应用菜单退出（`⌘Q`）会同时停止由本次启动创建的服务。也可以用 `kill "$(cat ~/Library/Logs/biliTickerBuy/server.pid)"` 手动停止。
+- 应用包含当前架构的二进制（Apple Silicon 上为 arm64）。本地构建的 `.app` 没有下载隔离属性；如果复制到其他机器后被 Gatekeeper 拦截，可执行 `xattr -dr com.apple.quarantine /Applications/biliTickerBuy.app`。
 
 ### Windows 提示
 
@@ -159,7 +178,7 @@ BTB_WEB_DIST=apps/webui/dist ./target/release/btb-server
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `BTB_BIND` | `127.0.0.1:7860` | HTTP 服务监听地址 |
+| `BTB_BIND` | `127.0.0.1:7860` | HTTP 服务起始监听地址；端口被占用时自动向后顺延 |
 | `BTB_DATA_DIR` | 当前工作目录 | 数据目录（Cookies、配置、任务、`configs/`） |
 | `BTB_WEB_DIST` | 自动查找 `web/` 或 `apps/webui/dist` | Web UI 静态资源目录 |
 | `BTB_NTP_SERVERS` | 内置列表 | 逗号分隔的 NTP 服务器；设为 `none` 可禁用 NTP |
@@ -194,7 +213,7 @@ Web UI 的“检查更新”页面会读取本仓库的 Release 列表。
 
 ### 打不开 Web 页面
 
-1. 确认 `btb-server` 正在运行，终端应输出 `btb-server listening on http://127.0.0.1:7860`。
+1. 确认 `btb-server` 正在运行，终端应输出 `btb-server listening on http://127.0.0.1:<实际端口>`；如果 7860 被占用，请使用输出中顺延后的实际端口。
 2. 确认压缩包内的 `web/index.html` 存在；如果手动移动了二进制，需要保留同级的 `web/` 目录，或设置 `BTB_WEB_DIST`。
 3. 如果通过局域网访问，确认使用 `BTB_BIND=0.0.0.0:7860` 启动并放行防火墙端口。
 
