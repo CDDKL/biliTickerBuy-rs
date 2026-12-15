@@ -21,6 +21,7 @@ import {
   type TaskDraft,
   type TaskInfo,
 } from "../lib/api.ts";
+import { useNotify } from "../lib/feedback.ts";
 import { beijingNow, validateStartTime, yuan } from "../lib/format.ts";
 import { useHistory } from "../lib/history.ts";
 import { isProjectInputQueryable } from "../lib/projectInput.ts";
@@ -47,6 +48,7 @@ const emit = defineEmits<{
   saved: [task: TaskInfo, ran?: boolean];
 }>();
 
+const feedback = useNotify();
 const projectHistory = useProjectHistory();
 const buyerHistory = useHistory("task-buyer");
 const telHistory = useHistory("task-tel");
@@ -140,7 +142,6 @@ const loading = ref(false);
 const saving = ref<"" | "save" | "run">("");
 /** Whether a save or save-and-run action is currently in flight. */
 const busy = computed(() => saving.value !== "");
-const error = ref("");
 
 /** Whether the task being edited is currently queued or running on the server. */
 const editingActive = computed(
@@ -201,7 +202,6 @@ function resetAddDraft() {
   prearm.value = true;
   notify.value = true;
   useClashProxy.value = false;
-  error.value = "";
   nextTick(() => {
     suppressPersist = false;
   });
@@ -327,13 +327,12 @@ const canSubmit = computed(
     !retryLimitError.value,
 );
 
-/** Runs a form action with shared error capture. */
+/** Runs a form action and reports failures through a floating toast. */
 async function run(fn: () => Promise<void>) {
-  error.value = "";
   try {
     await fn();
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
+    feedback.error(e);
   }
 }
 
@@ -473,7 +472,6 @@ function scheduleAutoQuery() {
   const input = projectInput.value.trim();
   if (!isProjectInputQueryable(input)) {
     clearContext();
-    error.value = "";
     lastAutoQueryKey = "";
     return;
   }
@@ -582,14 +580,6 @@ onBeforeUnmount(() => {
   >
     <template #body>
       <div class="space-y-4">
-        <UAlert
-          v-if="error"
-          color="error"
-          variant="soft"
-          icon="i-lucide-circle-alert"
-          :title="error"
-          role="alert"
-        />
         <UAlert
           v-if="editingActive"
           color="warning"

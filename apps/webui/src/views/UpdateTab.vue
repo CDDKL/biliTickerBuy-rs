@@ -7,8 +7,12 @@ import UIcon from "@nuxt/ui/components/Icon.vue";
 import USelect from "@nuxt/ui/components/Select.vue";
 import { ref } from "vue";
 import { api, type ReleaseInfo } from "../lib/api.ts";
+import { useAction, useNotify } from "../lib/feedback.ts";
 import { waitForServerRestart } from "../lib/updateRestart.ts";
 
+const notify = useNotify();
+const checkAction = useAction();
+const applyAction = useAction();
 const channel = ref<"stable" | "prerelease">("stable");
 const channelItems = [
   { label: "正式版", value: "stable" },
@@ -16,52 +20,32 @@ const channelItems = [
 ];
 const current = ref("");
 const update = ref<ReleaseInfo | null | undefined>(undefined);
-const err = ref("");
-const busy = ref(false);
-const applying = ref(false);
-const applyError = ref("");
-const applyMessage = ref("");
 
 /** Checks the selected release channel for a newer build. */
-async function check() {
-  err.value = "";
-  applyError.value = "";
-  applyMessage.value = "";
-  busy.value = true;
-  try {
+const check = () =>
+  checkAction.run(async () => {
     const r = await api.update(channel.value);
     current.value = r.current;
     update.value = r.update;
-  } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    busy.value = false;
-  }
-}
+    notify.success(r.update ? `发现新版本 ${r.update.tag_name}` : `已是最新版本（${r.current}）`);
+  });
 
 /** Downloads and installs the available update, waiting for the restart to finish. */
-async function applyUpdate() {
-  if (!update.value || applying.value) return;
-  applyError.value = "";
-  applyMessage.value = "";
-  applying.value = true;
-  try {
+const applyUpdate = () => {
+  if (!update.value || applyAction.loading) return;
+  return applyAction.run(async () => {
     const r = await api.applyUpdate(channel.value);
-    applyMessage.value = r.message;
     if (r.restarting) {
       const back = await waitForServerRestart(() => api.health(), r.version, r.tag_name);
       if (back) {
         window.location.reload();
         return;
       }
-      applyError.value = "服务重启时间较长，请稍后手动刷新页面。";
+      throw new Error("服务重启时间较长，请稍后手动刷新页面。");
     }
-  } catch (e) {
-    applyError.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    applying.value = false;
-  }
-}
+    notify.success(r.message || `已更新到 ${r.tag_name}`);
+  });
+};
 </script>
 
 <template>
@@ -75,28 +59,29 @@ async function applyUpdate() {
 
     <div class="flex flex-wrap items-end gap-3">
       <UFormField label="更新通道">
-        <USelect v-model="channel" :items="channelItems" class="w-40" :disabled="applying" />
+        <USelect
+          v-model="channel"
+          :items="channelItems"
+          class="w-40"
+          :disabled="applyAction.loading || checkAction.loading"
+        />
       </UFormField>
       <UButton
-        color="primary"
-        icon="i-lucide-refresh-cw"
-        :loading="busy"
-        :disabled="applying"
-        label="检查"
+        :color="checkAction.success ? 'success' : 'primary'"
+        :icon="
+          checkAction.loading
+            ? undefined
+            : checkAction.success
+              ? 'i-lucide-circle-check'
+              : 'i-lucide-refresh-cw'
+        "
+        :loading="checkAction.loading"
+        :disabled="applyAction.loading || checkAction.loading || checkAction.success"
+        :label="checkAction.loading ? '检查中...' : checkAction.success ? '已检查' : '检查'"
         data-testid="check-update"
         @click="check"
       />
     </div>
-
-    <UAlert
-      v-if="err"
-      class="mt-4"
-      color="error"
-      variant="soft"
-      icon="i-lucide-circle-alert"
-      :title="err"
-      role="alert"
-    />
 
     <div
       v-if="update"
@@ -110,11 +95,17 @@ async function applyUpdate() {
       </p>
       <div class="flex flex-wrap items-center gap-2">
         <UButton
-          color="primary"
-          icon="i-lucide-download"
-          label="立即更新"
-          :loading="applying"
-          :disabled="busy || applying"
+          :color="applyAction.success ? 'success' : 'primary'"
+          :icon="
+            applyAction.loading
+              ? undefined
+              : applyAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-download'
+          "
+          :label="applyAction.loading ? '更新中...' : applyAction.success ? '已更新' : '立即更新'"
+          :loading="applyAction.loading"
+          :disabled="checkAction.loading || applyAction.loading || applyAction.success"
           data-testid="apply-update"
           @click="applyUpdate"
         />
@@ -133,31 +124,6 @@ async function applyUpdate() {
       <p class="text-xs text-muted">
         自动下载并替换当前安装目录中的程序文件，保留配置、登录与任务数据；更新完成后服务会自动重启。
       </p>
-      <UAlert
-        v-if="applying"
-        color="primary"
-        variant="soft"
-        icon="i-lucide-loader-circle"
-        :title="applyMessage || '正在下载并替换程序文件，完成后服务会自动重启…'"
-        data-testid="apply-update-progress"
-      />
-      <UAlert
-        v-else-if="applyError"
-        color="error"
-        variant="soft"
-        icon="i-lucide-circle-alert"
-        :title="applyError"
-        role="alert"
-        data-testid="apply-update-error"
-      />
-      <UAlert
-        v-else-if="applyMessage"
-        color="success"
-        variant="soft"
-        icon="i-lucide-circle-check"
-        :title="applyMessage"
-        data-testid="apply-update-message"
-      />
       <pre
         class="log-panel max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border border-default bg-default p-3 text-muted"
         >{{ update.body }}</pre>

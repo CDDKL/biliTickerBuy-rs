@@ -35,9 +35,15 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 - Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
 - The edit-task dialog is available for queued/running tasks too; it shows a warning that saving stops the current run, and the footer offers a secondary "保存修改" action plus a primary "保存并运行" action that restarts the task with the saved settings.
 
+## Action feedback
+
+- Transient success/failure feedback never uses an in-page top notification banner (`UAlert` at the top of a tab or dialog). Instead the triggering button reflects state directly: loading (spinner + progress label such as `保存中...`) → success (`color="success"`, check icon, short label such as `已保存`/`已开始`/`已刷新`) → returns to idle after about 3 seconds. On failure the button returns to idle unchanged.
+- Every success/failure also raises a `UToast` floating notification at the top-center of the viewport (`UApp :toaster="{ position: 'top-center', duration: 3000 }"`), so the message is readable without shifting page layout.
+- Static advisory warnings (proxy exit sharing, shared accounts, Clash port caps, update release notes) remain non-blocking in-page `UAlert` blocks; they are not transient operation results.
+
 ## Proxy and task warnings
 
-- Warning/informational alerts use non-blocking `UAlert color="warning" variant="soft"` with a lucide icon and concise Chinese description; hard validation errors stay inline/above the primary action, never as silent blocking.
+- Advisory/informational alerts use non-blocking `UAlert color="warning" variant="soft"` with a lucide icon and concise Chinese description; hard validation errors are shown through the button state plus a floating error toast, never as silent blocking.
 - Task add/edit modal (`TaskModal`) includes the “使用 Clash 节点独立出口（每个账号固定独立端口）” checkbox (`use-clash-proxy`). When enabled, a muted helper hint (`clash-port-hint`) states the configured `clashProxyMaxPorts` cap (default 3) and the sticky-account / least-used-port reuse policy.
 - Contextual modal warnings (`modal-proxy-exit-warning`, `modal-same-account-warning`) sit inside the buy-parameters section so conflicts are visible before saving.
 - 抢票任务 shows top-level advisory banners between the toolbar and the task grid: `task-proxy-exit-warning` summarizes tasks that may share one proxy exit at simultaneous start (Clash same port/cap overflow, balanced-assignment overlap, fan-out pool sharing, or local direct connection) and `task-same-account-warning` warns when multiple tasks reuse one account (rate limiting even with different IPs).
@@ -56,7 +62,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 日志 (`/log`) | Web | Live task log panel | `.log-panel` monospace styling |
 | 代理设置 (`/proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column; includes `clashProxyMaxPorts` and advisory exit-overlap warnings |
 | 推送设置 (`/settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
-| 检查更新 (`/update`) | Web | Update check, release notes/assets, and one-click local update | “立即更新” downloads/replaces the local installation, keeps configs intact, shows progress/error alerts, waits for the restarted server version and reloads; links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
+| 检查更新 (`/update`) | Web | Update check, release notes/assets, and one-click local update | “立即更新” downloads/replaces the local installation, keeps configs intact, reflects progress/result on the button plus a floating toast, waits for the restarted server version and reloads; links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
 | 常见问题 (`/problems`) | Web | Troubleshooting guidance and issue tracker link | Links to repository issue tracker |
 
 ## Iteration log
@@ -77,3 +83,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Header tabs no longer wrap; overflowing tabs collapse into a "更多" secondary dropdown menu inside `UHeader` layout |
 | 2026-12-15 | 检查更新 adds one-click local self-update with progress/error alerts and automatic reload after server restart; helper text notes configs/data are preserved |
 | 2026-12-15 | Task card edit and start/stop buttons moved onto the card; info slimmed to activity name (truncated), ticket tier, buyer, account and request interval |
+| 2026-12-15 | Operation results moved from top in-page notification banners to button loading/success states plus top-center floating toasts |

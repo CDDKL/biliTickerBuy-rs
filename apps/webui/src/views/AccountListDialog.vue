@@ -6,16 +6,23 @@ import type { ModalProps } from "@nuxt/ui/components/Modal.vue";
 import UTable from "@nuxt/ui/components/Table.vue";
 import type { TableColumn } from "@nuxt/ui/components/Table.vue";
 import type { AccountSummary } from "../lib/api.ts";
+import type { ActionStatus } from "../lib/feedback.ts";
 
-defineProps<{
+const props = defineProps<{
   accounts: AccountSummary[];
   currentUid?: string;
+  actionStatus?: (uid: string) => ActionStatus;
 }>();
 
 const emit = defineEmits<{
   close: [];
   remove: [uid: string];
 }>();
+
+/** Returns the current removal phase for an account row. */
+function statusOf(uid: string): ActionStatus {
+  return props.actionStatus?.(uid) ?? "idle";
+}
 
 /** Columns describing each logged-in account row. */
 const accountColumns: TableColumn<AccountSummary>[] = [
@@ -77,11 +84,23 @@ function onOpenChange(open: boolean) {
         <template #actions-cell="{ row }">
           <div class="flex justify-end">
             <UButton
-              color="error"
-              variant="ghost"
+              :color="statusOf(row.original.uid) === 'success' ? 'success' : 'error'"
+              :variant="statusOf(row.original.uid) === 'success' ? 'soft' : 'ghost'"
               size="xs"
-              icon="i-lucide-trash-2"
-              label="移除"
+              :icon="
+                statusOf(row.original.uid) === 'success'
+                  ? 'i-lucide-circle-check'
+                  : 'i-lucide-trash-2'
+              "
+              :label="
+                statusOf(row.original.uid) === 'loading'
+                  ? '移除中...'
+                  : statusOf(row.original.uid) === 'success'
+                    ? '已移除'
+                    : '移除'
+              "
+              :loading="statusOf(row.original.uid) === 'loading'"
+              :disabled="statusOf(row.original.uid) !== 'idle'"
               :data-testid="`remove-account-${row.original.uid}`"
               @click="emit('remove', row.original.uid)"
             />

@@ -10,17 +10,20 @@ import USelect from "@nuxt/ui/components/Select.vue";
 import UTextarea from "@nuxt/ui/components/Textarea.vue";
 import { computed, onMounted, ref } from "vue";
 import { api } from "../lib/api.ts";
+import { useAction, useNotify } from "../lib/feedback.ts";
 import { buildProxySettingsWarnings } from "../lib/taskWarnings.ts";
 
+const notify = useNotify();
+const proxySaveAction = useAction();
+const proxyClearAction = useAction();
+const proxyTestAction = useAction();
+const apiSaveAction = useAction();
+const fetchAction = useAction();
+const strategySaveAction = useAction();
 const form = ref<Record<string, any>>({});
 const proxyText = ref("");
 const timeout = ref(10);
 const testOutput = ref("");
-const fetchMessage = ref("");
-const msg = ref("");
-const err = ref("");
-const testing = ref(false);
-const fetching = ref(false);
 
 const protocolItems = [
   { label: "自动识别（推荐）", value: "auto" },
@@ -62,77 +65,73 @@ function settingsPayload(): Record<string, any> {
 /** Computes advisory warnings for direct connections and shared proxy exits. */
 const settingsWarnings = computed(() => buildProxySettingsWarnings(form.value));
 
-/** Runs a UI action with shared status/error clearing and error capture. */
-async function run(fn: () => Promise<void>) {
-  msg.value = err.value = "";
+/** Loads proxy settings from the server and reports failures through a toast. */
+async function load() {
   try {
-    await fn();
+    form.value = await api.settings();
+    proxyText.value = proxyDisplayText(form.value.https_proxy);
   } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e);
+    notify.error(e);
   }
 }
 
-const load = () =>
-  run(async () => {
-    form.value = await api.settings();
-    proxyText.value = proxyDisplayText(form.value.https_proxy);
-  });
+/** Persists the proxy server list and updates the form state. */
 const saveProxy = () =>
-  run(async () => {
+  proxySaveAction.run(async () => {
     form.value = await api.saveSettings({
       ...settingsPayload(),
       https_proxy: normalizeProxyText(proxyText.value),
     });
     proxyText.value = proxyDisplayText(form.value.https_proxy);
-    msg.value = "代理配置已保存";
+    notify.success("代理配置已保存");
   });
+
+/** Clears the saved proxy server list. */
 const clearProxy = () =>
-  run(async () => {
+  proxyClearAction.run(async () => {
     form.value = await api.saveSettings({ ...settingsPayload(), https_proxy: "" });
     proxyText.value = "";
     testOutput.value = "";
-    msg.value = "代理配置已清空";
-  });
-const saveApi = () =>
-  run(async () => {
-    form.value = await api.saveSettings(settingsPayload());
-    msg.value = "代理 API 配置已保存";
-  });
-const testProxy = () =>
-  run(async () => {
-    testing.value = true;
-    testOutput.value = "";
-    try {
-      const proxies = normalizeProxyText(proxyText.value) || "none";
-      const r = await api.proxyTest(proxies, timeout.value);
-      testOutput.value = r.output || r.result || r.text || JSON.stringify(r.results);
-    } finally {
-      testing.value = false;
-    }
-  });
-const fetchFromApi = () =>
-  run(async () => {
-    fetching.value = true;
-    fetchMessage.value = "";
-    try {
-      const r = await api.proxyFetch(
-        String(form.value.proxyApiUrl ?? ""),
-        String(form.value.proxyApiProtocol ?? "auto"),
-      );
-      form.value.https_proxy = r.proxy_string;
-      proxyText.value = proxyDisplayText(r.proxy_string);
-      fetchMessage.value = r.message || r.result || `已获取 ${r.count} 个代理`;
-    } finally {
-      fetching.value = false;
-    }
-  });
-const saveStrategy = () =>
-  run(async () => {
-    form.value = await api.saveSettings(settingsPayload());
-    msg.value = "代理策略已保存";
+    notify.success("代理配置已清空");
   });
 
-onMounted(load);
+/** Persists proxy API settings. */
+const saveApi = () =>
+  apiSaveAction.run(async () => {
+    form.value = await api.saveSettings(settingsPayload());
+    notify.success("代理 API 配置已保存");
+  });
+
+/** Tests connectivity for the configured proxies and displays the report. */
+const testProxy = () =>
+  proxyTestAction.run(async () => {
+    testOutput.value = "";
+    const proxies = normalizeProxyText(proxyText.value) || "none";
+    const r = await api.proxyTest(proxies, timeout.value);
+    testOutput.value = r.output || r.result || r.text || JSON.stringify(r.results);
+    notify.success("代理测试完成");
+  });
+
+/** Fetches proxies from the configured provider API and fills the proxy list. */
+const fetchFromApi = () =>
+  fetchAction.run(async () => {
+    const r = await api.proxyFetch(
+      String(form.value.proxyApiUrl ?? ""),
+      String(form.value.proxyApiProtocol ?? "auto"),
+    );
+    form.value.https_proxy = r.proxy_string;
+    proxyText.value = proxyDisplayText(r.proxy_string);
+    notify.success(r.message || r.result || `已获取 ${r.count} 个代理`);
+  });
+
+/** Persists proxy assignment and policy settings. */
+const saveStrategy = () =>
+  strategySaveAction.run(async () => {
+    form.value = await api.saveSettings(settingsPayload());
+    notify.success("代理策略已保存");
+  });
+
+onMounted(() => void load());
 </script>
 
 <template>
@@ -156,29 +155,70 @@ onMounted(load);
       </UFormField>
       <div class="mt-3 flex flex-wrap gap-2">
         <UButton
-          color="primary"
-          icon="i-lucide-save"
-          label="保存代理配置"
+          :color="proxySaveAction.success ? 'success' : 'primary'"
+          :icon="
+            proxySaveAction.loading
+              ? undefined
+              : proxySaveAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-save'
+          "
+          :label="
+            proxySaveAction.loading
+              ? '保存中...'
+              : proxySaveAction.success
+                ? '已保存'
+                : '保存代理配置'
+          "
+          :loading="proxySaveAction.loading"
+          :disabled="proxySaveAction.loading || proxySaveAction.success"
           data-testid="save-proxy"
           @click="saveProxy"
         />
         <UButton
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-eraser"
-          label="清空代理配置"
+          :color="proxyClearAction.success ? 'success' : 'neutral'"
+          :variant="proxyClearAction.success ? 'soft' : 'outline'"
+          :icon="
+            proxyClearAction.loading
+              ? undefined
+              : proxyClearAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-eraser'
+          "
+          :label="
+            proxyClearAction.loading
+              ? '清空中...'
+              : proxyClearAction.success
+                ? '已清空'
+                : '清空代理配置'
+          "
+          :loading="proxyClearAction.loading"
+          :disabled="proxyClearAction.loading || proxyClearAction.success"
           data-testid="clear-proxy"
           @click="clearProxy"
         />
         <UButton
-          color="neutral"
-          variant="soft"
-          icon="i-lucide-activity"
-          :loading="testing"
+          :color="proxyTestAction.success ? 'success' : 'neutral'"
+          :variant="proxyTestAction.success ? 'solid' : 'soft'"
+          :icon="
+            proxyTestAction.loading
+              ? undefined
+              : proxyTestAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-activity'
+          "
+          :loading="proxyTestAction.loading"
+          :disabled="proxyTestAction.loading || proxyTestAction.success"
           data-testid="test-proxy"
           @click="testProxy"
         >
-          {{ testing ? "测试中..." : "测试代理连通性" }}
+          {{
+            proxyTestAction.loading
+              ? "测试中..."
+              : proxyTestAction.success
+                ? "测试完成"
+                : "测试代理连通性"
+          }}
         </UButton>
       </div>
 
@@ -230,34 +270,43 @@ onMounted(load);
       </div>
       <div class="mt-3 flex flex-wrap gap-2">
         <UButton
-          color="neutral"
-          variant="outline"
-          icon="i-lucide-save"
-          label="保存 API 配置"
+          :color="apiSaveAction.success ? 'success' : 'neutral'"
+          :variant="apiSaveAction.success ? 'soft' : 'outline'"
+          :icon="
+            apiSaveAction.loading
+              ? undefined
+              : apiSaveAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-save'
+          "
+          :label="
+            apiSaveAction.loading ? '保存中...' : apiSaveAction.success ? '已保存' : '保存 API 配置'
+          "
+          :loading="apiSaveAction.loading"
+          :disabled="apiSaveAction.loading || apiSaveAction.success"
           data-testid="save-proxy-api"
           @click="saveApi"
         />
         <UButton
-          color="primary"
-          variant="soft"
-          icon="i-lucide-download"
-          :loading="fetching"
+          :color="fetchAction.success ? 'success' : 'primary'"
+          :variant="fetchAction.success ? 'solid' : 'soft'"
+          :icon="
+            fetchAction.loading
+              ? undefined
+              : fetchAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-download'
+          "
+          :loading="fetchAction.loading"
+          :disabled="fetchAction.loading || fetchAction.success"
           data-testid="fetch-proxy"
           @click="fetchFromApi"
         >
-          {{ fetching ? "获取中..." : "获取并填入代理" }}
+          {{
+            fetchAction.loading ? "获取中..." : fetchAction.success ? "已获取" : "获取并填入代理"
+          }}
         </UButton>
       </div>
-      <UAlert
-        v-if="fetchMessage"
-        class="mt-3"
-        color="success"
-        variant="soft"
-        icon="i-lucide-circle-check"
-        :title="fetchMessage"
-        role="status"
-        data-testid="proxy-fetch-result"
-      />
     </UCard>
 
     <UCard :ui="{ body: 'p-4 sm:p-5' }">
@@ -344,9 +393,23 @@ onMounted(load);
 
       <div class="mt-4 flex flex-wrap items-center gap-3">
         <UButton
-          color="primary"
-          icon="i-lucide-save"
-          label="保存代理策略"
+          :color="strategySaveAction.success ? 'success' : 'primary'"
+          :icon="
+            strategySaveAction.loading
+              ? undefined
+              : strategySaveAction.success
+                ? 'i-lucide-circle-check'
+                : 'i-lucide-save'
+          "
+          :label="
+            strategySaveAction.loading
+              ? '保存中...'
+              : strategySaveAction.success
+                ? '已保存'
+                : '保存代理策略'
+          "
+          :loading="strategySaveAction.loading"
+          :disabled="strategySaveAction.loading || strategySaveAction.success"
           data-testid="save-proxy-strategy"
           @click="saveStrategy"
         />
@@ -371,24 +434,6 @@ onMounted(load);
           data-testid="proxy-exit-warning"
         />
       </div>
-      <UAlert
-        v-if="msg"
-        class="mt-3"
-        color="success"
-        variant="soft"
-        icon="i-lucide-circle-check"
-        :title="msg"
-        role="status"
-      />
-      <UAlert
-        v-if="err"
-        class="mt-3"
-        color="error"
-        variant="soft"
-        icon="i-lucide-circle-alert"
-        :title="err"
-        role="alert"
-      />
     </UCard>
   </div>
 </template>

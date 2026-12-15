@@ -1,6 +1,7 @@
+import { useToast } from "@nuxt/ui/composables/useToast";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { Component } from "vue";
+import { defineComponent, h, type Component } from "vue";
 
 const mocks = vi.hoisted(() => ({
   authState: vi.fn(),
@@ -128,12 +129,27 @@ function seedTasksMocks(tasks: object[] = []) {
 }
 
 const mountedWrappers: VueWrapper[] = [];
+let toastApi: ReturnType<typeof useToast> | undefined;
 
 /** Mounts a view and records the wrapper for teardown before clearing the DOM. */
 function mountView(component: Component): VueWrapper {
-  const wrapper = mount(component) as VueWrapper;
+  const Host = defineComponent({
+    setup() {
+      toastApi = useToast();
+      return () => h(component);
+    },
+  });
+  const wrapper = mount(Host) as VueWrapper;
   mountedWrappers.push(wrapper);
   return wrapper;
+}
+
+/** Returns concatenated title and description text from active toasts. */
+function toastText(): string {
+  return (toastApi?.toasts.value ?? [])
+    .flatMap((toast) => [toast.title, toast.description])
+    .filter((part): part is string => typeof part === "string" && part.length > 0)
+    .join(" ");
 }
 
 beforeEach(() => {
@@ -146,6 +162,8 @@ afterEach(() => {
   for (const wrapper of mountedWrappers.splice(0)) {
     wrapper.unmount();
   }
+  toastApi?.clear();
+  toastApi = undefined;
   document.body.innerHTML = "";
 });
 
@@ -183,13 +201,15 @@ describe("SettingsTab", () => {
     expect(mocks.saveSettings).toHaveBeenCalledWith(
       expect.objectContaining({ barkToken: "BT", notifyRetries: 3 }),
     );
-    expect(w.text()).toContain("已保存");
+    expect(w.get('[data-testid="save-settings"]').text()).toContain("已保存");
+    expect(toastText()).toContain("已保存");
   });
-  it("shows server errors", async () => {
+  it("shows server errors as floating toasts", async () => {
     mocks.settings.mockRejectedValue(new Error("boom"));
     const w = mountView(SettingsTab);
     await flushPromises();
-    expect(w.get('[role="alert"]').text()).toBe("boom");
+    expect(toastText()).toContain("boom");
+    expect(w.find('[role="alert"]').exists()).toBe(false);
   });
 });
 
@@ -228,18 +248,21 @@ describe("ProxyTab", () => {
     expect(mocks.saveSettings).toHaveBeenCalledWith(
       expect.objectContaining({ https_proxy: "http://c:3,http://d:4" }),
     );
-    expect(w.text()).toContain("代理配置已保存");
+    expect(w.get('[data-testid="save-proxy"]').text()).toContain("已保存");
+    expect(toastText()).toContain("代理配置已保存");
 
     await w.get('[data-testid="test-proxy"]').trigger("click");
     await flushPromises();
     expect(mocks.proxyTest).toHaveBeenCalledWith("http://c:3,http://d:4", 10);
     expect(w.get('[data-testid="proxy-test-result"]').text()).toContain("代理连通性测试结果");
+    expect(w.get('[data-testid="test-proxy"]').text()).toContain("测试完成");
 
     await w.get('[data-testid="setting-proxyApiUrl"]').setValue("http://example/api");
     await w.get('[data-testid="fetch-proxy"]').trigger("click");
     await flushPromises();
     expect(mocks.proxyFetch).toHaveBeenCalledWith("http://example/api", "auto");
-    expect(w.get('[data-testid="proxy-fetch-result"]').text()).toContain("已获取 1 个代理");
+    expect(toastText()).toContain("已获取 1 个代理");
+    expect(w.get('[data-testid="fetch-proxy"]').text()).toContain("已获取");
     expect(
       (w.get('[data-testid="setting-https_proxy"]').element as HTMLTextAreaElement).value,
     ).toBe("http://8.8.8.8:1");
@@ -417,7 +440,7 @@ describe("TasksTab", () => {
         use_clash_proxy: false,
       }),
     );
-    expect(w.get('[role="status"]').text()).toContain("任务已更新");
+    expect(toastText()).toContain("任务已更新");
   });
 
   it("edits a running task and can save and run immediately", async () => {
@@ -441,7 +464,7 @@ describe("TasksTab", () => {
     expect(mocks.updateTask).toHaveBeenCalledWith(1, expect.objectContaining({ buyer: "李四" }));
     expect(mocks.startTask).toHaveBeenCalledWith(1);
     expect(w.find('[data-testid="task-dialog"]').exists()).toBe(false);
-    expect(w.get('[role="status"]').text()).toContain("任务已更新并开始运行");
+    expect(toastText()).toContain("任务已更新并开始运行");
     expect(w.get('[data-testid="task-card"]').text()).toContain("运行中");
   });
 
@@ -457,7 +480,7 @@ describe("TasksTab", () => {
     await flushPromises();
     expect(mocks.stopTask).toHaveBeenCalledWith(1);
     expect(w.find('[data-testid="task-log-dialog"]').exists()).toBe(false);
-    expect(w.get('[role="status"]').text()).toContain("已发送停止请求");
+    expect(toastText()).toContain("已发送停止请求");
     expect(w.find('[data-testid="start-task"]').exists()).toBe(true);
 
     mocks.tasks.mockResolvedValue([runningTask]);
@@ -466,6 +489,7 @@ describe("TasksTab", () => {
     expect(mocks.startTask).toHaveBeenCalledWith(1);
     expect(w.find('[data-testid="task-log-dialog"]').exists()).toBe(false);
     expect(w.find('[data-testid="stop-task"]').exists()).toBe(true);
+    expect(toastText()).toContain("任务 #1 已开始");
   });
 
   it("shows proxy-exit and shared-account warnings on tasks and in the add modal", async () => {
@@ -878,7 +902,7 @@ describe("TasksTab", () => {
     expect(dropdownEl()).toBeNull();
   });
 
-  it("turns the save-phone button into a success state, masks the saved number and shows no top notice", async () => {
+  it("turns the save-phone button into a success state, masks the saved number and shows a floating toast", async () => {
     seedTasksMocks([]);
     mocks.setPhone.mockResolvedValue({ phone: "13912345678" });
     const w = mountView(TasksTab);
@@ -896,6 +920,7 @@ describe("TasksTab", () => {
     expect(button().text()).toContain("已保存");
     expect(button().attributes("disabled")).toBeDefined();
     expect((input.element as HTMLInputElement).value).toBe("139******78");
+    expect(toastText()).toContain("手机号已保存");
     expect(w.find('[role="status"]').exists()).toBe(false);
 
     await input.trigger("focus");
@@ -1034,7 +1059,7 @@ describe("TasksTab", () => {
     await w.get('[data-testid="add-account"]').trigger("click");
     await flushPromises();
     expect(w.get('[data-testid="account-count"]').text()).toContain("已登录 1 个账号");
-    expect(w.get('[role="status"]').text()).toContain("登录成功：beta");
+    expect(toastText()).toContain("登录成功：beta");
 
     current = loggedOut;
     mocks.qrStart.mockReturnValue(new Promise(() => {}));
@@ -1049,62 +1074,86 @@ describe("TasksTab", () => {
     await w.get('[data-testid="import-cookie"]').trigger("click");
     await flushPromises();
     expect(mocks.importCookies).toHaveBeenCalledWith("SESSDATA=sess; bili_jct=csrf");
-    expect(w.get('[role="status"]').text()).toContain("已导入：beta");
+    expect(toastText()).toContain("已导入：beta");
     expect(w.find('[data-testid="add-account-dialog"]').exists()).toBe(false);
   });
 });
 
 describe("UpdateTab", () => {
   it("shows up-to-date and new release states", async () => {
-    mocks.update.mockResolvedValueOnce({ current: "0.1.0", update: null });
-    const w = mountView(UpdateTab);
-    await w.get('[data-testid="check-update"]').trigger("click");
-    await flushPromises();
-    expect(w.get('[data-testid="update-result"]').text()).toContain("已是最新版本");
-    mocks.update.mockResolvedValueOnce({
-      current: "0.1.0",
-      update: { tag_name: "v9.0.0", html_url: "u", body: "notes", assets: [] },
-    });
-    await w.get('[data-testid="check-update"]').trigger("click");
-    await flushPromises();
-    expect(w.get('[data-testid="update-result"]').text()).toContain("v9.0.0");
+    vi.useFakeTimers();
+    try {
+      mocks.update.mockResolvedValueOnce({ current: "0.1.0", update: null });
+      const w = mountView(UpdateTab);
+      await w.get('[data-testid="check-update"]').trigger("click");
+      await flushPromises();
+      expect(w.get('[data-testid="update-result"]').text()).toContain("已是最新版本");
+      expect(w.get('[data-testid="check-update"]').text()).toContain("已检查");
+      expect(toastText()).toContain("已是最新版本（0.1.0）");
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+      expect(w.get('[data-testid="check-update"]').text()).toContain("检查");
+
+      mocks.update.mockResolvedValueOnce({
+        current: "0.1.0",
+        update: { tag_name: "v9.0.0", html_url: "u", body: "notes", assets: [] },
+      });
+      await w.get('[data-testid="check-update"]').trigger("click");
+      await flushPromises();
+      expect(w.get('[data-testid="update-result"]').text()).toContain("v9.0.0");
+      expect(toastText()).toContain("发现新版本 v9.0.0");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("applies a new release and surfaces errors", async () => {
-    mocks.update.mockResolvedValue({
-      current: "0.1.0",
-      update: {
+    vi.useFakeTimers();
+    try {
+      mocks.update.mockResolvedValue({
+        current: "0.1.0",
+        update: {
+          version: "9.0.0",
+          tag_name: "v9.0.0",
+          name: "v9.0.0",
+          html_url: "u",
+          body: "notes",
+          prerelease: false,
+          published_at: "",
+          assets: [],
+        },
+      });
+      mocks.applyUpdate.mockResolvedValueOnce({
+        ok: true,
+        current: "0.1.0",
         version: "9.0.0",
         tag_name: "v9.0.0",
-        name: "v9.0.0",
-        html_url: "u",
-        body: "notes",
-        prerelease: false,
-        published_at: "",
-        assets: [],
-      },
-    });
-    mocks.applyUpdate.mockResolvedValueOnce({
-      ok: true,
-      current: "0.1.0",
-      version: "9.0.0",
-      tag_name: "v9.0.0",
-      replaced: ["btb-server", "web"],
-      restarting: false,
-      message: "已更新到 v9.0.0",
-    });
-    const w = mountView(UpdateTab);
-    await w.get('[data-testid="check-update"]').trigger("click");
-    await flushPromises();
-    await w.get('[data-testid="apply-update"]').trigger("click");
-    await flushPromises();
-    expect(mocks.applyUpdate).toHaveBeenCalledWith("stable");
-    expect(w.get('[data-testid="apply-update-message"]').text()).toContain("已更新到 v9.0.0");
-    mocks.applyUpdate.mockRejectedValueOnce(
-      new Error("有任务正在运行，请先停止所有运行中的任务后再更新。"),
-    );
-    await w.get('[data-testid="apply-update"]').trigger("click");
-    await flushPromises();
-    expect(w.get('[data-testid="apply-update-error"]').text()).toContain("有任务正在运行");
+        replaced: ["btb-server", "web"],
+        restarting: false,
+        message: "已更新到 v9.0.0",
+      });
+      const w = mountView(UpdateTab);
+      await w.get('[data-testid="check-update"]').trigger("click");
+      await flushPromises();
+      await w.get('[data-testid="apply-update"]').trigger("click");
+      await flushPromises();
+      expect(mocks.applyUpdate).toHaveBeenCalledWith("stable");
+      expect(w.get('[data-testid="apply-update"]').text()).toContain("已更新");
+      expect(toastText()).toContain("已更新到 v9.0.0");
+      await vi.advanceTimersByTimeAsync(3000);
+      await flushPromises();
+      expect(w.get('[data-testid="apply-update"]').text()).toContain("立即更新");
+
+      mocks.applyUpdate.mockRejectedValueOnce(
+        new Error("有任务正在运行，请先停止所有运行中的任务后再更新。"),
+      );
+      await w.get('[data-testid="apply-update"]').trigger("click");
+      await flushPromises();
+      expect(mocks.applyUpdate).toHaveBeenCalledTimes(2);
+      expect(toastText()).toContain("有任务正在运行");
+      expect(w.get('[data-testid="apply-update"]').text()).toContain("立即更新");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

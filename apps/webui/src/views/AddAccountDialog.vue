@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import UAlert from "@nuxt/ui/components/Alert.vue";
 import UBadge from "@nuxt/ui/components/Badge.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UIcon from "@nuxt/ui/components/Icon.vue";
@@ -10,6 +9,7 @@ import UTextarea from "@nuxt/ui/components/Textarea.vue";
 import { useIntervalFn } from "@vueuse/core";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { api, type AuthState } from "../lib/api.ts";
+import { useAction, useNotify } from "../lib/feedback.ts";
 import QrImage from "./QrImage.vue";
 
 const emit = defineEmits<{
@@ -21,11 +21,12 @@ const emit = defineEmits<{
 const AUTH_POLL_MS = 1000;
 const QR_POLL_TIMEOUT_MS = 2000;
 
+const notify = useNotify();
+const qrAction = useAction();
+const importAction = useAction();
 const qr = ref<{ url: string; key: string } | null>(null);
 const qrMessage = ref("");
-const qrError = ref("");
 const cookieText = ref("");
-const importing = ref(false);
 const auth = ref<AuthState | null>(null);
 let alive = true;
 let qrToken = 0;
@@ -70,19 +71,27 @@ async function pollAuth(
   return latest;
 }
 
+/** Returns the key of the QR code currently displayed in the dialog. */
+function currentQrKey() {
+  return qr.value?.key;
+}
+
 /** Requests a fresh login QR code and polls it until confirmed, expired or cancelled. */
 async function startQr() {
   const token = ++qrToken;
-  qrError.value = "";
   qr.value = null;
   qrMessage.value = "正在获取二维码...";
-  try {
+  const started = await qrAction.run(async () => {
     const r = await api.qrStart();
-    if (!alive || token !== qrToken) return;
+    if (!alive || token !== qrToken) return null;
     qr.value = { url: r.login_url, key: r.qrcode_key };
     qrMessage.value = "请使用哔哩哔哩 App 扫码";
-    while (alive && token === qrToken && qr.value?.key === r.qrcode_key) {
-      const p = await api.qrPoll(r.qrcode_key, QR_POLL_TIMEOUT_MS);
+    return r.qrcode_key;
+  });
+  if (!started) return;
+  try {
+    while (alive && token === qrToken && currentQrKey() === started) {
+      const p = await api.qrPoll(started, QR_POLL_TIMEOUT_MS);
       if (!alive || token !== qrToken) return;
       if (p.status === "confirmed") {
         qr.value = null;
@@ -97,35 +106,30 @@ async function startQr() {
       }
       if (p.status === "failed") {
         qr.value = null;
-        qrError.value = p.message ?? "二维码已失效";
+        const message = p.message ?? "二维码已失效";
+        qrMessage.value = message;
+        notify.error(message);
         return;
       }
       qrMessage.value = p.message ?? "等待扫码";
     }
   } catch (e) {
     if (!alive || token !== qrToken) return;
-    qrError.value = e instanceof Error ? e.message : String(e);
+    notify.error(e);
   }
 }
 
 /** Imports a cookie header string and waits for the new account to appear. */
 async function importCookies() {
-  if (!cookieText.value.trim() || importing.value) return;
-  qrError.value = "";
-  importing.value = true;
-  try {
+  if (!cookieText.value.trim() || importAction.loading) return;
+  await importAction.run(async () => {
     const r = await api.importCookies(cookieText.value);
     cookieText.value = "";
     await pollAuth((state) => state.accounts.some((a) => a.uid === r.uid));
     if (!alive) return;
     emit("notice", `已导入：${r.name}`);
     emit("close");
-  } catch (e) {
-    if (!alive) return;
-    qrError.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    importing.value = false;
-  }
+  });
 }
 
 /** Closes the dialog when the underlying modal requests it. */
@@ -163,15 +167,6 @@ onBeforeUnmount(() => {
   >
     <template #body>
       <div class="space-y-4">
-        <UAlert
-          v-if="qrError"
-          color="error"
-          variant="soft"
-          icon="i-lucide-circle-alert"
-          :title="qrError"
-          role="alert"
-        />
-
         <div class="space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
             <p class="text-muted">
@@ -219,11 +214,19 @@ onBeforeUnmount(() => {
               <p class="text-sm font-medium">{{ qrMessage }}</p>
               <p v-if="qr" class="text-xs text-muted">请使用哔哩哔哩 App 扫描二维码并确认登录</p>
               <UButton
-                color="neutral"
+                :color="qrAction.success ? 'success' : 'neutral'"
                 variant="soft"
                 size="sm"
-                icon="i-lucide-refresh-cw"
-                label="刷新二维码"
+                :icon="
+                  qrAction.success
+                    ? 'i-lucide-circle-check'
+                    : qrAction.loading
+                      ? undefined
+                      : 'i-lucide-refresh-cw'
+                "
+                :label="qrAction.loading ? '获取中...' : qrAction.success ? '已刷新' : '刷新二维码'"
+                :loading="qrAction.loading"
+                :disabled="qrAction.loading || qrAction.success"
                 data-testid="qr-refresh"
                 @click="startQr"
               />
@@ -247,13 +250,19 @@ onBeforeUnmount(() => {
             data-testid="cookie-input"
           />
           <UButton
-            color="primary"
+            :color="importAction.success ? 'success' : 'primary'"
             variant="soft"
             size="sm"
-            icon="i-lucide-import"
-            label="导入"
-            :loading="importing"
-            :disabled="!cookieText.trim() || importing"
+            :icon="
+              importAction.success
+                ? 'i-lucide-circle-check'
+                : importAction.loading
+                  ? undefined
+                  : 'i-lucide-import'
+            "
+            :label="importAction.loading ? '导入中...' : importAction.success ? '已导入' : '导入'"
+            :loading="importAction.loading"
+            :disabled="!cookieText.trim() || importAction.loading || importAction.success"
             data-testid="import-cookie"
             @click="importCookies"
           />

@@ -8,10 +8,11 @@ import type { DropdownMenuItem } from "@nuxt/ui/components/DropdownMenu.vue";
 import UFormField from "@nuxt/ui/components/FormField.vue";
 import UIcon from "@nuxt/ui/components/Icon.vue";
 import USeparator from "@nuxt/ui/components/Separator.vue";
-import { useIntervalFn, useTimeoutFn } from "@vueuse/core";
+import { useIntervalFn } from "@vueuse/core";
 import { computed, onMounted, ref, watch } from "vue";
 import HistoryInput from "../components/HistoryInput.vue";
 import { api, type AuthState, type Settings, type TaskInfo } from "../lib/api.ts";
+import { useAction, useActionMap, useNotify } from "../lib/feedback.ts";
 import { STATUS_TEXT, maskPhone } from "../lib/format.ts";
 import { useHistory } from "../lib/history.ts";
 import { buildTaskWarnings } from "../lib/taskWarnings.ts";
@@ -25,8 +26,12 @@ const auth = ref<AuthState | null>(null);
 const tasks = ref<TaskInfo[]>([]);
 const settings = ref<Settings>({});
 const time = ref<{ timeoffset: number; source: string } | null>(null);
-const error = ref("");
-const notice = ref("");
+const notify = useNotify();
+const refreshAction = useAction();
+const phoneAction = useAction();
+const syncTimeAction = useAction();
+const cardActions = useActionMap();
+const accountActions = useActionMap();
 
 /** Computes advisory warnings for shared proxy exits and repeated accounts. */
 const taskWarnings = computed(() => buildTaskWarnings(tasks.value, settings.value));
@@ -35,22 +40,13 @@ const phoneHistory = useHistory("contact-phone");
 const phone = ref(phoneHistory.latest.value);
 const savedPhone = ref("");
 const baselinePhone = ref(phoneHistory.latest.value.trim());
-const justSaved = ref(false);
-const { start: startSavedFlash, stop: stopSavedFlash } = useTimeoutFn(
-  () => {
-    justSaved.value = false;
-  },
-  3000,
-  { immediate: false },
-);
 const phoneSaved = computed(() => savedPhone.value !== "" && phone.value === savedPhone.value);
 const phoneDirty = computed(() => phone.value.trim() !== baselinePhone.value);
 const phoneDisplay = computed(() => (phoneSaved.value ? maskPhone(phone.value) : phone.value));
 
 watch(phone, (value) => {
-  if (!justSaved.value || value.trim() === baselinePhone.value) return;
-  justSaved.value = false;
-  stopSavedFlash();
+  if (!phoneAction.success || value.trim() === baselinePhone.value) return;
+  phoneAction.reset();
 });
 
 const editor = ref<{ key: number; mode: "add" | "edit"; task?: TaskInfo } | null>(null);
@@ -68,17 +64,6 @@ const STATUS_COLOR: Record<string, "success" | "info" | "warning" | "error" | "n
   stopped: "warning",
 };
 
-/** Runs a UI action with shared status/error clearing and error capture. */
-async function guard(fn: () => Promise<void>) {
-  error.value = "";
-  notice.value = "";
-  try {
-    await fn();
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  }
-}
-
 /** Applies a backend auth state response to the local auth and phone fields. */
 function applyAuth(next: AuthState) {
   auth.value = next;
@@ -86,8 +71,7 @@ function applyAuth(next: AuthState) {
     phone.value = next.phone;
     savedPhone.value = next.phone;
     baselinePhone.value = next.phone.trim();
-    justSaved.value = false;
-    stopSavedFlash();
+    phoneAction.reset();
     phoneHistory.add(next.phone);
     return;
   }
@@ -105,54 +89,65 @@ async function fetchAuth(): Promise<AuthState> {
 }
 
 /** Refreshes the logged-in state, account list and stored phone number. */
-const refreshAuth = () =>
-  guard(async () => {
-    await fetchAuth();
+function refreshAuth() {
+  return fetchAuth().catch((e) => notify.error(e));
+}
+
+/** Loads the task list, proxy settings and clock status from the server. */
+async function loadDashboard() {
+  const [nextTasks, nextTime, nextSettings] = await Promise.all([
+    api.tasks(),
+    api.time(),
+    api.settings().catch(() => ({})),
+  ]);
+  tasks.value = nextTasks;
+  time.value = nextTime;
+  settings.value =
+    nextSettings && typeof nextSettings === "object" ? (nextSettings as Settings) : {};
+}
+
+/** Refreshes the dashboard for the manual refresh button and shows success feedback. */
+const refreshList = () =>
+  refreshAction.run(async () => {
+    await loadDashboard();
+    notify.success("列表已刷新");
   });
 
-/** Refreshes the task list, proxy settings and clock status from the server. */
-const refresh = () =>
-  guard(async () => {
-    const [nextTasks, nextTime, nextSettings] = await Promise.all([
-      api.tasks(),
-      api.time(),
-      api.settings().catch(() => ({})),
-    ]);
-    tasks.value = nextTasks;
-    time.value = nextTime;
-    settings.value =
-      nextSettings && typeof nextSettings === "object" ? (nextSettings as Settings) : {};
-  });
-
-/** Shows a success notice emitted by the add-account dialog. */
+/** Shows a success toast emitted by the add-account dialog. */
 function onAccountNotice(message: string) {
-  error.value = "";
-  notice.value = message;
+  notify.success(message);
 }
 
 /** Saves the contact phone number used for risk verification and remembers it in history. */
 const savePhone = () =>
-  guard(async () => {
+  phoneAction.run(async () => {
     const value = phone.value.trim();
     await api.setPhone(value);
     phoneHistory.add(value);
     if (phone.value === value) {
       savedPhone.value = value;
       baselinePhone.value = value;
-      justSaved.value = true;
-      startSavedFlash();
     }
+    notify.success("手机号已保存");
   });
 
 /** Removes a saved account from the account list (no active-account switching). */
 const removeAccount = (uid: string) =>
-  guard(async () => {
+  accountActions.run(`remove:${uid}`, async () => {
     await api.removeAccount(uid);
-    await refreshAuth();
+    await fetchAuth();
+    notify.success("账号已移除");
   });
 
+/** Returns the removal phase for one account row. */
+const accountActionStatus = (uid: string) => accountActions.statusOf(`remove:${uid}`);
+
 /** Syncs the local clock offset with the configured time service. */
-const syncTime = () => guard(async () => void (time.value = await api.syncTime()));
+const syncTime = () =>
+  syncTimeAction.run(async () => {
+    time.value = await api.syncTime();
+    notify.success("时间已同步");
+  });
 
 /** Default account used when adding a new task. */
 const defaultUid = computed(
@@ -172,17 +167,26 @@ function openEdit(task: TaskInfo) {
   editor.value = { key: Date.now(), mode: "edit", task };
 }
 
+/** Reloads dashboard data after a change and shows a success toast when it completes. */
+async function refreshAfterChange(message: string) {
+  try {
+    await loadDashboard();
+    notify.success(message);
+  } catch (e) {
+    notify.error(e);
+  }
+}
+
 /** Applies a saved task from the add/edit dialog and refreshes the list. */
 const onSaved = (task: TaskInfo, ran = false) => {
   const wasEdit = editor.value?.mode === "edit";
   editor.value = null;
-  refresh().then(() => {
-    notice.value = wasEdit
-      ? ran
-        ? "任务已更新并开始运行"
-        : "任务已更新"
-      : `任务已添加：${task.project_name || task.name}`;
-  });
+  const message = wasEdit
+    ? ran
+      ? "任务已更新并开始运行"
+      : "任务已更新"
+    : `任务已添加：${task.project_name || task.name}`;
+  void refreshAfterChange(message);
 };
 
 /** Returns whether a task is still queued or running. */
@@ -215,34 +219,37 @@ function taskMenuItems(task: TaskInfo): DropdownMenuItem[] {
   ];
 }
 
+/** Returns the current button-action phase for a task card action. */
+const taskActionStatus = (action: string, id: number) => cardActions.statusOf(`${action}:${id}`);
+
 /** Starts a stopped/idle task again using its stored configuration. */
 const startTask = (task: TaskInfo) =>
-  guard(async () => {
+  cardActions.run(`start:${task.id}`, async () => {
     await api.startTask(task.id);
     tasks.value = await api.tasks();
-    notice.value = `任务 #${task.id} 已开始`;
+    notify.success(`任务 #${task.id} 已开始`);
   });
 
 /** Requests the server to stop a running task. */
 const stopTask = (task: TaskInfo) =>
-  guard(async () => {
+  cardActions.run(`stop:${task.id}`, async () => {
     await api.stopTask(task.id);
     tasks.value = await api.tasks();
-    notice.value = `已发送停止请求：任务 #${task.id}`;
+    notify.success(`已发送停止请求：任务 #${task.id}`);
   });
 
 /** Deletes a task, stopping it first and removing its saved config. */
 const removeTask = (task: TaskInfo) =>
-  guard(async () => {
+  cardActions.run(`delete:${task.id}`, async () => {
     await api.deleteTask(task.id);
     if (logTask.value?.id === task.id) logTask.value = null;
     tasks.value = await api.tasks();
-    notice.value = `任务已删除：#${task.id}`;
+    notify.success(`任务已删除：#${task.id}`);
   });
 
 /** Downloads the task's full saved config JSON through the browser. */
 const exportConfig = (task: TaskInfo) =>
-  guard(async () => {
+  cardActions.run(`export:${task.id}`, async () => {
     const cfg = await api.taskConfig(task.id);
     const text = JSON.stringify(cfg, null, 2);
     const blob = new Blob([text], { type: "application/json" });
@@ -259,7 +266,7 @@ const exportConfig = (task: TaskInfo) =>
     if (url.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
       URL.revokeObjectURL(url);
     }
-    notice.value = `已导出配置：${link.download}`;
+    notify.success(`已导出配置：${link.download}`);
   });
 
 const anyActive = computed(() => tasks.value.some(isActive));
@@ -268,29 +275,13 @@ useIntervalFn(async () => {
 }, 1000);
 
 onMounted(() => {
-  refreshAuth();
-  refresh();
+  void refreshAuth();
+  void loadDashboard().catch((e) => notify.error(e));
 });
 </script>
 
 <template>
   <div class="space-y-4">
-    <UAlert
-      v-if="error"
-      color="error"
-      variant="soft"
-      icon="i-lucide-circle-alert"
-      :title="error"
-      role="alert"
-    />
-    <UAlert
-      v-if="notice"
-      color="success"
-      variant="soft"
-      icon="i-lucide-circle-check"
-      :title="notice"
-      role="status"
-    />
     <UAlert
       v-if="taskWarnings.proxyExit.length"
       color="warning"
@@ -354,11 +345,18 @@ onMounted(() => {
                 class="min-w-0 flex-1"
               />
               <UButton
-                :color="justSaved ? 'success' : 'neutral'"
-                :variant="justSaved ? 'soft' : 'outline'"
-                :icon="justSaved ? 'i-lucide-circle-check' : 'i-lucide-save'"
-                :label="justSaved ? '已保存' : '保存'"
-                :disabled="justSaved || !phoneDirty"
+                :color="phoneAction.success ? 'success' : 'neutral'"
+                :variant="phoneAction.success ? 'soft' : 'outline'"
+                :icon="
+                  phoneAction.loading
+                    ? undefined
+                    : phoneAction.success
+                      ? 'i-lucide-circle-check'
+                      : 'i-lucide-save'
+                "
+                :label="phoneAction.loading ? '保存中...' : phoneAction.success ? '已保存' : '保存'"
+                :loading="phoneAction.loading"
+                :disabled="phoneAction.loading || phoneAction.success || !phoneDirty"
                 data-testid="save-phone"
                 @click="savePhone"
               />
@@ -380,8 +378,19 @@ onMounted(() => {
                 color="neutral"
                 variant="link"
                 size="xs"
-                icon="i-lucide-timer-reset"
-                label="校时"
+                :icon="
+                  syncTimeAction.loading
+                    ? undefined
+                    : syncTimeAction.success
+                      ? 'i-lucide-circle-check'
+                      : 'i-lucide-timer-reset'
+                "
+                :label="
+                  syncTimeAction.loading ? '校时中...' : syncTimeAction.success ? '已校时' : '校时'
+                "
+                :loading="syncTimeAction.loading"
+                :disabled="syncTimeAction.loading || syncTimeAction.success"
+                data-testid="sync-time"
                 @click="syncTime"
               />
             </p>
@@ -389,11 +398,21 @@ onMounted(() => {
               color="neutral"
               variant="ghost"
               size="xs"
-              icon="i-lucide-refresh-cw"
-              label="刷新列表"
+              :icon="
+                refreshAction.loading
+                  ? undefined
+                  : refreshAction.success
+                    ? 'i-lucide-circle-check'
+                    : 'i-lucide-refresh-cw'
+              "
+              :label="
+                refreshAction.loading ? '刷新中...' : refreshAction.success ? '已刷新' : '刷新列表'
+              "
+              :loading="refreshAction.loading"
+              :disabled="refreshAction.loading || refreshAction.success"
               class="ml-auto"
               data-testid="refresh-tasks"
-              @click="refresh"
+              @click="refreshList"
             />
           </div>
 
@@ -513,10 +532,24 @@ onMounted(() => {
                 <UButton
                   v-if="isActive(t)"
                   color="warning"
-                  variant="soft"
+                  :variant="taskActionStatus('stop', t.id) === 'success' ? 'solid' : 'soft'"
                   size="sm"
-                  icon="i-lucide-square"
-                  label="停止任务"
+                  :icon="
+                    taskActionStatus('stop', t.id) === 'loading'
+                      ? undefined
+                      : taskActionStatus('stop', t.id) === 'success'
+                        ? 'i-lucide-circle-check'
+                        : 'i-lucide-square'
+                  "
+                  :label="
+                    taskActionStatus('stop', t.id) === 'loading'
+                      ? '停止中...'
+                      : taskActionStatus('stop', t.id) === 'success'
+                        ? '已停止'
+                        : '停止任务'
+                  "
+                  :loading="taskActionStatus('stop', t.id) === 'loading'"
+                  :disabled="taskActionStatus('stop', t.id) !== 'idle'"
                   data-testid="stop-task"
                   @click.stop="stopTask(t)"
                   @keydown.enter.stop
@@ -524,10 +557,24 @@ onMounted(() => {
                 <UButton
                   v-else
                   color="success"
-                  variant="soft"
+                  :variant="taskActionStatus('start', t.id) === 'success' ? 'solid' : 'soft'"
                   size="sm"
-                  icon="i-lucide-play"
-                  label="开始任务"
+                  :icon="
+                    taskActionStatus('start', t.id) === 'loading'
+                      ? undefined
+                      : taskActionStatus('start', t.id) === 'success'
+                        ? 'i-lucide-circle-check'
+                        : 'i-lucide-play'
+                  "
+                  :label="
+                    taskActionStatus('start', t.id) === 'loading'
+                      ? '启动中...'
+                      : taskActionStatus('start', t.id) === 'success'
+                        ? '已开始'
+                        : '开始任务'
+                  "
+                  :loading="taskActionStatus('start', t.id) === 'loading'"
+                  :disabled="taskActionStatus('start', t.id) !== 'idle'"
                   data-testid="start-task"
                   @click.stop="startTask(t)"
                   @keydown.enter.stop
@@ -616,6 +663,7 @@ onMounted(() => {
       v-if="accountsOpen"
       :accounts="auth?.accounts ?? []"
       :current-uid="auth?.uid ?? undefined"
+      :action-status="accountActionStatus"
       @close="accountsOpen = false"
       @remove="removeAccount"
     />

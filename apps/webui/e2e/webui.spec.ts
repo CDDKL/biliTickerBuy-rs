@@ -160,7 +160,8 @@ test("settings persist across reloads", async ({ page }) => {
   await page.getByTestId("setting-barkToken").fill("e2e-token");
   await page.getByTestId("setting-notifyRetries").fill("1");
   await page.getByTestId("save-settings").click();
-  await expect(page.getByRole("status").filter({ hasText: "已保存" })).toBeVisible();
+  await expect(page.getByTestId("save-settings")).toContainText("已保存");
+  await expect(page.getByTestId("save-settings")).toBeDisabled();
   await page.reload();
   await page.locator(tab("推送设置")).click();
   await expect(page.getByTestId("setting-barkToken")).toHaveValue("e2e-token");

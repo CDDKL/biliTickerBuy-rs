@@ -7,6 +7,7 @@ import UIcon from "@nuxt/ui/components/Icon.vue";
 import UInput from "@nuxt/ui/components/Input.vue";
 import { onMounted, ref } from "vue";
 import { api } from "../lib/api.ts";
+import { useAction, useNotify } from "../lib/feedback.ts";
 
 const FIELDS: { key: string; label: string; type?: "number" | "password" }[] = [
   { key: "serverchanKey", label: "Server酱 SendKey", type: "password" },
@@ -24,28 +25,43 @@ const FIELDS: { key: string; label: string; type?: "number" | "password" }[] = [
   { key: "notifyRetries", label: "重试次数", type: "number" },
   { key: "notifyBackoff", label: "重试退避（秒）", type: "number" },
 ];
+const notify = useNotify();
+const saveAction = useAction();
+const testAction = useAction();
 const form = ref<Record<string, any>>({});
-const msg = ref("");
-const err = ref("");
 const results = ref<{ name: string; ok: boolean }[] | null>(null);
 
-/** Runs a settings action with shared status/error clearing and error capture. */
-async function run(fn: () => Promise<void>) {
-  msg.value = err.value = "";
+/** Loads push settings from the server and reports failures through a toast. */
+async function load() {
   try {
-    await fn();
+    form.value = await api.settings();
   } catch (e) {
-    err.value = e instanceof Error ? e.message : String(e);
+    notify.error(e);
   }
 }
-const load = () => run(async () => void (form.value = await api.settings()));
+
+/** Persists push settings and reports success through the button state and toast. */
 const save = () =>
-  run(async () => void ((form.value = await api.saveSettings(form.value)), (msg.value = "已保存")));
+  saveAction.run(async () => {
+    form.value = await api.saveSettings(form.value);
+    notify.success("已保存");
+  });
+
+/** Saves current settings then tests each configured push channel. */
 const test = () =>
-  run(
-    async () => void (await api.saveSettings(form.value), (results.value = await api.notifyTest())),
-  );
-onMounted(load);
+  testAction.run(async () => {
+    await api.saveSettings(form.value);
+    const next = await api.notifyTest();
+    results.value = next;
+    if (!next.length) {
+      notify.success("未配置任何推送渠道");
+      return;
+    }
+    if (next.some((r) => !r.ok)) throw new Error("部分推送渠道测试失败");
+    notify.success("推送测试通过");
+  });
+
+onMounted(() => void load());
 </script>
 
 <template>
@@ -81,39 +97,37 @@ onMounted(load);
 
     <div class="mt-4 flex flex-wrap items-center gap-2">
       <UButton
-        color="primary"
-        icon="i-lucide-save"
-        label="保存"
+        :color="saveAction.success ? 'success' : 'primary'"
+        :icon="
+          saveAction.loading
+            ? undefined
+            : saveAction.success
+              ? 'i-lucide-circle-check'
+              : 'i-lucide-save'
+        "
+        :label="saveAction.loading ? '保存中...' : saveAction.success ? '已保存' : '保存'"
+        :loading="saveAction.loading"
+        :disabled="saveAction.loading || saveAction.success"
         data-testid="save-settings"
         @click="save"
       />
       <UButton
-        color="neutral"
-        variant="outline"
-        icon="i-lucide-send"
-        label="测试推送"
+        :color="testAction.success ? 'success' : 'neutral'"
+        :variant="testAction.success ? 'soft' : 'outline'"
+        :icon="
+          testAction.loading
+            ? undefined
+            : testAction.success
+              ? 'i-lucide-circle-check'
+              : 'i-lucide-send'
+        "
+        :label="testAction.loading ? '测试中...' : testAction.success ? '测试成功' : '测试推送'"
+        :loading="testAction.loading"
+        :disabled="testAction.loading || testAction.success"
+        data-testid="test-notify"
         @click="test"
       />
     </div>
-
-    <UAlert
-      v-if="msg"
-      class="mt-3"
-      color="success"
-      variant="soft"
-      icon="i-lucide-circle-check"
-      :title="msg"
-      role="status"
-    />
-    <UAlert
-      v-if="err"
-      class="mt-3"
-      color="error"
-      variant="soft"
-      icon="i-lucide-circle-alert"
-      :title="err"
-      role="alert"
-    />
 
     <div v-if="results" class="mt-4 space-y-2">
       <UAlert

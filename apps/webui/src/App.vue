@@ -32,7 +32,7 @@ const themeIcon = computed(() => (theme.mode.value === "dark" ? "i-lucide-moon" 
 </script>
 
 <template>
-  <UApp>
+  <UApp :toaster="{ position: 'top-center', duration: 3000 }">
     <div class="min-h-screen bg-default text-default">
       <UHeader
         title="biliTickerBuy"
