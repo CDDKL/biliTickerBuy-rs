@@ -6,6 +6,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 - Product name: biliTickerBuy
 - Platforms: web (static Vue 3 bundle served locally by `btb-server`, port 7860)
+- App / favicon mark: browser tab favicon and Apple touch icon are generated from `assets/icon.icns` (the same icon used by the macOS app bundle Dock icon), served from `apps/webui/public/`.
 - One-sentence visual direction: a calm, dense ticket-buying control console with a single sticky header and card-based task management.
 - Dark and light themes share the same Nuxt UI tokens. First visit follows `prefers-color-scheme`; the header toggle then switches explicitly between dark and light.
 - UI stack: Vue 3 + Nuxt UI v4 components (`@nuxt/ui`), Tailwind CSS v4 tokens (`--ui-bg`, `--ui-text`, `bg-default`, `text-default`, `bg-primary`), Lucide icons via `@iconify-json/lucide`.
@@ -68,3 +69,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Per-task Clash proxy egress toggle/hint, task and modal conflict warnings, and `clashProxyMaxPorts` setting with proxy-tab warnings |
 | 2026-12-15 | Active header tab underline hugs the tab trigger so wrapped header rows keep the underline under the active title |
 | 2026-12-15 | Inactive tabs are KeepAlive-cached without staying in the DOM, so hidden push-settings password fields no longer trigger browser save-account prompts from the task modal |
+| 2026-12-15 | Browser tab favicon and Apple touch icon now use the same icon asset as the macOS Dock icon |
