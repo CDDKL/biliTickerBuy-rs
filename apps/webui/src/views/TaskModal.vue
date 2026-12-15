@@ -259,6 +259,12 @@ const buyerItems = computed(() =>
 /** Extra test attribute forwarded to the dialog content element. */
 const dialogContent = { "data-testid": "task-dialog" } as unknown as ModalProps["content"];
 
+/** Accessible label and test id forwarded to the dialog close button. */
+const dialogClose = {
+  "aria-label": "关闭",
+  "data-testid": "task-close",
+} as unknown as ModalProps["close"];
+
 const timeError = computed(() => validateStartTime(timeStart.value) ?? undefined);
 const selectedTicket = computed(() =>
   ctx.value && ticketIndex.value != null
@@ -549,7 +555,7 @@ onBeforeUnmount(() => {
     :portal="false"
     :title="mode === 'add' ? '添加任务' : '编辑任务'"
     :content="dialogContent"
-    :close="{ 'aria-label': '关闭', 'data-testid': 'task-close' }"
+    :close="dialogClose"
     :ui="{ overlay: 'z-50', content: 'max-w-3xl z-50' }"
     @update:open="onOpenChange"
   >

@@ -33,6 +33,12 @@ let qrToken = 0;
 /** Extra test attribute forwarded to the dialog content element. */
 const dialogContent = { "data-testid": "add-account-dialog" } as unknown as ModalProps["content"];
 
+/** Accessible label and test id forwarded to the dialog close button. */
+const dialogClose = {
+  "aria-label": "关闭添加账号",
+  "data-testid": "add-account-close",
+} as unknown as ModalProps["close"];
+
 /** Waits for the specified number of milliseconds. */
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -151,7 +157,7 @@ onBeforeUnmount(() => {
     title="添加账号"
     description="使用哔哩哔哩 App 扫码登录，或导入 Cookie。"
     :content="dialogContent"
-    :close="{ 'aria-label': '关闭添加账号', 'data-testid': 'add-account-close' }"
+    :close="dialogClose"
     :ui="{ overlay: 'z-50', content: 'max-w-lg z-50' }"
     @update:open="onOpenChange"
   >

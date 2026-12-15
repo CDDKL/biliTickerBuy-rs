@@ -28,6 +28,12 @@ const accountColumns: TableColumn<AccountSummary>[] = [
 /** Extra test attribute forwarded to the dialog content element. */
 const dialogContent = { "data-testid": "account-list-dialog" } as unknown as ModalProps["content"];
 
+/** Accessible label and test id forwarded to the dialog close button. */
+const dialogClose = {
+  "aria-label": "关闭账号列表",
+  "data-testid": "account-list-close",
+} as unknown as ModalProps["close"];
+
 /** Closes the dialog when the underlying modal requests it. */
 function onOpenChange(open: boolean) {
   if (!open) emit("close");
@@ -41,7 +47,7 @@ function onOpenChange(open: boolean) {
     title="已登录账号"
     description="可在此查看全部已登录账号并移除不需要的账号。"
     :content="dialogContent"
-    :close="{ 'aria-label': '关闭账号列表', 'data-testid': 'account-list-close' }"
+    :close="dialogClose"
     :ui="{ overlay: 'z-50', content: 'max-w-2xl z-50' }"
     @update:open="onOpenChange"
   >

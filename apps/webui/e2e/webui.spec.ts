@@ -161,10 +161,22 @@ test("settings persist across reloads", async ({ page }) => {
 test("update check and problems tab", async ({ page }) => {
   await page.goto("/");
   await page.locator(tab("检查更新")).click();
+  await expect(page).toHaveURL(/\/update$/);
+  await expect(page.locator('section[data-tab="update"]')).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/tasks$/);
+  await expect(page.locator('section[data-tab="tasks"]')).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/\/update$/);
+  await expect(page.locator('section[data-tab="update"]')).toBeVisible();
   await page.getByTestId("check-update").click();
   await expect(page.getByTestId("update-result")).toContainText("v9.0.0");
   await page.locator(tab("常见问题")).click();
+  await expect(page).toHaveURL(/\/problems$/);
   await expect(page.getByText("使用不同的多个账号抢票可以提高成功率。")).toBeVisible();
+  await page.goto("/proxy");
+  await expect(page).toHaveURL(/\/proxy$/);
+  await expect(page.locator('section[data-tab="proxy"]')).toBeVisible();
 });
 
 test("closes the task modal after querying a multi-date project", async ({

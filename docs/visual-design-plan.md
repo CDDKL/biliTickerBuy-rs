@@ -40,12 +40,12 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 | Screen / route | Platform | Purpose | Notes |
 | --- | --- | --- | --- |
-| 抢票任务 (`tasks`) | Web | Task cards, account summary, add-task dialog | Default tab; empty state centers add button |
-| 日志 (`log`) | Web | Live task log panel | `.log-panel` monospace styling |
-| 代理设置 (`proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column |
-| 推送设置 (`settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
-| 检查更新 (`update`) | Web | Update check and download info | Links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
-| 常见问题 (`problems`) | Web | Troubleshooting guidance and issue tracker link | Links to repository issue tracker |
+| 抢票任务 (`/tasks`) | Web | Task cards, account summary, add-task dialog | Default tab (`/` redirects here); empty state centers add button |
+| 日志 (`/log`) | Web | Live task log panel | `.log-panel` monospace styling |
+| 代理设置 (`/proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column |
+| 推送设置 (`/settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
+| 检查更新 (`/update`) | Web | Update check and download info | Links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
+| 常见问题 (`/problems`) | Web | Troubleshooting guidance and issue tracker link | Links to repository issue tracker |
 
 ## Iteration log
 
@@ -53,3 +53,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | --- | --- |
 | 2026-12-15 | Initial plan filled in from the existing Vue 3 / Nuxt UI v4 Web UI |
 | 2026-12-15 | Task edit dialog supports active tasks and adds a primary "保存并运行" footer action |
+| 2026-12-15 | Each header tab maps to its own `vue-router` path (`/tasks`, `/log`, `/proxy`, `/settings`, `/update`, `/problems`) |

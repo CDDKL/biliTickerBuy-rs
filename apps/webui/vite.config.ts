@@ -8,11 +8,18 @@ export default defineConfig({
   plugins: lazyPlugins(() => [
     vue(),
     ui({
+      // Tab navigation is driven by vue-router directly; keep Nuxt UI's link
+      // overrides off so external `to` links keep rendering as plain anchors.
       router: false,
       colorMode: false,
       components: false,
       autoImport: false,
-      icon: { clientBundle: { scan: true } },
+      icon: {
+        clientBundle: {
+          // Tab icon names live in router.ts, so include TypeScript files in the bundle scan.
+          scan: { globInclude: ["**/*.{vue,ts,jsx,tsx,md,mdc,mdx,yml,yaml}"] },
+        },
+      },
       ui: {
         colors: {
           primary: "pink",

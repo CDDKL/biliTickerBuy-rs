@@ -27,6 +27,12 @@ const LEVEL_CLASS = {
 /** Extra test attribute forwarded to the dialog content element. */
 const dialogContent = { "data-testid": "task-log-dialog" } as unknown as ModalProps["content"];
 
+/** Accessible label and test id forwarded to the dialog close button. */
+const dialogClose = {
+  "aria-label": "关闭任务日志",
+  "data-testid": "task-log-close",
+} as unknown as ModalProps["close"];
+
 const shown = computed(() => filterEvents(events.value, { task: props.task.id }));
 
 watch(shown, async () => {
@@ -69,7 +75,7 @@ onBeforeUnmount(() => {
     :title="`任务日志 #${task.id}`"
     :description="task.project_name || task.name"
     :content="dialogContent"
-    :close="{ 'aria-label': '关闭任务日志', 'data-testid': 'task-log-close' }"
+    :close="dialogClose"
     :ui="{ overlay: 'z-50', content: 'max-w-4xl z-50' }"
     @update:open="onOpenChange"
   >

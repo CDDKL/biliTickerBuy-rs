@@ -3,25 +3,23 @@ import UApp from "@nuxt/ui/components/App.vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UIcon from "@nuxt/ui/components/Icon.vue";
 import UTabs from "@nuxt/ui/components/Tabs.vue";
-import { computed, ref } from "vue";
+import { computed } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { resolveTabId, tabs, type TabId } from "./router.ts";
 import { useTheme } from "./lib/theme.ts";
-import LogTab from "./views/LogTab.vue";
-import ProblemsTab from "./views/ProblemsTab.vue";
-import ProxyTab from "./views/ProxyTab.vue";
-import SettingsTab from "./views/SettingsTab.vue";
-import TasksTab from "./views/TasksTab.vue";
-import UpdateTab from "./views/UpdateTab.vue";
 
-const tabs = [
-  { id: "tasks", label: "抢票任务", icon: "i-lucide-list-checks", comp: TasksTab },
-  { id: "log", label: "日志", icon: "i-lucide-scroll-text", comp: LogTab },
-  { id: "proxy", label: "代理设置", icon: "i-lucide-network", comp: ProxyTab },
-  { id: "settings", label: "推送设置", icon: "i-lucide-bell-ring", comp: SettingsTab },
-  { id: "update", label: "检查更新", icon: "i-lucide-refresh-cw", comp: UpdateTab },
-  { id: "problems", label: "常见问题", icon: "i-lucide-circle-help", comp: ProblemsTab },
-] as const;
-const current = ref<(typeof tabs)[number]["id"]>("tasks");
+const route = useRoute();
+const router = useRouter();
 const theme = useTheme();
+
+/** Active tab id derived from the current route. */
+const current = computed<TabId>({
+  get: () => resolveTabId(route.meta.tab),
+  set: (id) => {
+    if (route.name === id) return;
+    void router.push({ name: id });
+  },
+});
 
 /** Tab metadata in the shape expected by UTabs (without internal view components). */
 const tabItems = computed(() => tabs.map(({ id, label, icon }) => ({ label, value: id, icon })));
