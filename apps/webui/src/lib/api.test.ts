@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ApiError, createApi } from "./api.ts";
+import { ApiError, createApi, type TaskDraft } from "./api.ts";
 
 function fakeFetch(status: number, body: unknown) {
   return vi.fn(
@@ -36,6 +36,46 @@ describe("api client", () => {
     );
     expect(f.mock.calls[1]![0]).toBe("/api/configs/a%20b%2Fc.json");
     expect(api.logStreamUrl(3)).toBe("/api/logs/stream?task=3");
+  });
+  it("scopes project queries by account and calls task draft endpoints", async () => {
+    const f = fakeFetch(200, { task_ids: [5], task: {} });
+    const api = createApi("", f as unknown as typeof fetch);
+    const draft: TaskDraft = {
+      account_uid: "10001",
+      project_input: "77",
+      project_id: 77,
+      ticket_index: 0,
+      buyer_indices: [0],
+      address_index: 0,
+      buyer: "张三",
+      tel: "1",
+      time_start: "",
+      interval_ms: 300,
+      retry_limit: 20,
+      notify: true,
+      prearm: true,
+    };
+    await api.project("77", undefined, "10001");
+    await api.createTask(draft);
+    await api.updateTask(5, draft);
+    await api.startTask(5);
+    await api.deleteTask(5);
+    await api.taskConfig(5);
+    expect(f.mock.calls.map((c) => c[0])).toEqual([
+      "/api/project?input=77&uid=10001",
+      "/api/tasks",
+      "/api/tasks/5",
+      "/api/tasks/5/start",
+      "/api/tasks/5",
+      "/api/tasks/5/config",
+    ]);
+    expect(f.mock.calls.slice(1).map((c) => c[1]?.method)).toEqual([
+      "POST",
+      "PUT",
+      "POST",
+      "DELETE",
+      "GET",
+    ]);
   });
   it("surfaces server error messages", async () => {
     const api = createApi(

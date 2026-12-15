@@ -24,14 +24,17 @@ export function beijingNow(offsetSec = 0, now = Date.now()): string {
   return d.toISOString().slice(0, 19).replace("T", " ");
 }
 
-export const ID_TYPES: Record<number, string> = {
-  0: "身份证",
-  1: "护照",
-  2: "港澳居民来往内地通行证",
-  3: "台湾居民来往大陆通行证",
-};
+/** Masks a phone number, keeping only the first 3 and last 2 digits visible. */
+export function maskPhone(value: string): string {
+  const v = value.trim();
+  if (!v) return "";
+  if (v.length <= 5) return "*".repeat(v.length);
+  return `${v.slice(0, 3)}${"*".repeat(v.length - 5)}${v.slice(-2)}`;
+}
 
 export const STATUS_TEXT: Record<string, string> = {
+  idle: "待开始",
+  queued: "排队中",
   running: "运行中",
   success: "抢票成功",
   completed: "已结束",

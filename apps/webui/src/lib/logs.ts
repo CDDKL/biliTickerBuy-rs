@@ -48,8 +48,11 @@ export function subscribeLogs(
   url: string,
   onEvent: (ev: LogEvent) => void,
   onState?: (s: "open" | "error") => void,
-  Source: typeof EventSource = EventSource,
+  Source: typeof EventSource | undefined = typeof EventSource === "undefined"
+    ? undefined
+    : EventSource,
 ): () => void {
+  if (!Source) return () => {};
   const es = new Source(url);
   es.addEventListener("log", (m) =>
     onEvent(JSON.parse((m as MessageEvent<string>).data) as LogEvent),

@@ -75,11 +75,58 @@ export interface Payment {
   payment_url?: string | null;
   payment_code_url?: string | null;
 }
+export type TaskStatus =
+  | "idle"
+  | "queued"
+  | "running"
+  | "success"
+  | "completed"
+  | "failed"
+  | "stopped";
 export interface TaskInfo {
   id: number;
   name: string;
-  status: "running" | "success" | "completed" | "failed" | "stopped";
+  account_uid: string;
+  account_name: string;
+  project_input: string;
+  date: string | null;
+  project_id: number;
+  project_url: string;
+  project_name: string;
+  ticket_display: string;
+  sale_start: string;
+  ticket_index: number;
+  buyer_indices: number[];
+  address_index: number;
+  buyer: string;
+  tel: string;
+  time_start: string;
+  interval_ms: number;
+  retry_limit: number;
+  max_rounds: number | null;
+  notify: boolean;
+  prearm: boolean;
+  created_at: number;
+  updated_at: number;
+  status: TaskStatus;
   result: { message?: string; err?: number; payment?: Payment | null } | null;
+}
+export interface TaskDraft {
+  account_uid: string;
+  project_input: string;
+  date?: string;
+  project_id: number;
+  ticket_index: number;
+  buyer_indices: number[];
+  address_index: number;
+  buyer: string;
+  tel: string;
+  time_start: string;
+  interval_ms: number;
+  retry_limit: number;
+  max_rounds?: number;
+  notify: boolean;
+  prearm: boolean;
 }
 export interface StartOptions {
   configs: string[];
@@ -104,7 +151,31 @@ export interface LogEvent {
   attempt_current?: number;
   attempt_total?: number;
 }
-export type NotifySettings = Record<string, string | number>;
+export type SettingValue = string | number | boolean;
+export type Settings = Record<string, SettingValue>;
+export type NotifySettings = Settings;
+export interface ProxyTestResult {
+  proxy: string;
+  status: "success" | "partial" | "failed";
+  response_time: number | null;
+  error: string | null;
+  ip_info: string | null;
+}
+export interface ProxyTestResponse {
+  results: ProxyTestResult[];
+  output: string;
+  result?: string;
+  text?: string;
+}
+export interface ProxyFetchResponse {
+  proxies: string[];
+  count: number;
+  proxy_string: string;
+  text: string;
+  masked_api_url: string;
+  message: string;
+  result?: string;
+}
 export interface ReleaseInfo {
   version: string;
   tag_name: string;
@@ -147,20 +218,20 @@ export function createApi(base = "", fetchImpl: Fetch = (...a) => fetch(...a)) {
     authState: () => req<AuthState>("GET", "/auth/state"),
     qrStart: () => req<{ login_url: string; qrcode_key: string }>("POST", "/auth/qr"),
     qrPoll: (qrcode_key: string, timeout_ms = 2000) =>
-      req<{ status: "pending" | "confirmed" | "failed"; message?: string; name?: string }>(
-        "POST",
-        "/auth/qr/poll",
-        { qrcode_key, timeout_ms },
-      ),
+      req<{
+        status: "pending" | "confirmed" | "failed";
+        message?: string;
+        name?: string;
+        uid?: string;
+      }>("POST", "/auth/qr/poll", { qrcode_key, timeout_ms }),
     importCookies: (cookies: string) =>
       req<{ uid: string; name: string }>("POST", "/auth/cookies", { cookies }),
     setPhone: (phone: string) => req<{ phone: string }>("PUT", "/auth/phone", { phone }),
-    switchAccount: (uid: string) => req<{ uid: string }>("POST", `/accounts/${enc(uid)}/switch`),
     removeAccount: (uid: string) => req<{ removed: string }>("DELETE", `/accounts/${enc(uid)}`),
-    project: (input: string, date?: string) =>
+    project: (input: string, date?: string, uid?: string) =>
       req<PurchaseContext>(
         "GET",
-        `/project?input=${enc(input)}${date ? `&date=${enc(date)}` : ""}`,
+        `/project?input=${enc(input)}${date ? `&date=${enc(date)}` : ""}${uid ? `&uid=${enc(uid)}` : ""}`,
       ),
     generateConfig: (s: Selection) =>
       req<{ name: string; config: Record<string, unknown>; identity: string }>(
@@ -170,13 +241,23 @@ export function createApi(base = "", fetchImpl: Fetch = (...a) => fetch(...a)) {
       ),
     configs: () => req<SavedConfig[]>("GET", "/configs"),
     deleteConfig: (name: string) => req<{ removed: string }>("DELETE", `/configs/${enc(name)}`),
+    createTask: (draft: TaskDraft) =>
+      req<{ task_ids: number[]; task: TaskInfo }>("POST", "/tasks", draft),
     startTasks: (o: StartOptions) => req<{ task_ids: number[] }>("POST", "/tasks", o),
     tasks: () => req<TaskInfo[]>("GET", "/tasks"),
+    updateTask: (id: number, draft: TaskDraft) => req<TaskInfo>("PUT", `/tasks/${id}`, draft),
+    startTask: (id: number) => req<TaskInfo>("POST", `/tasks/${id}/start`),
+    deleteTask: (id: number) => req<{ removed: number }>("DELETE", `/tasks/${id}`),
+    taskConfig: (id: number) => req<Record<string, unknown>>("GET", `/tasks/${id}/config`),
     stopTask: (id: number) => req<{ id: number }>("POST", `/tasks/${id}/stop`),
     logs: (task?: number) => req<LogEvent[]>("GET", `/logs${task ? `?task=${task}` : ""}`),
-    settings: () => req<NotifySettings>("GET", "/settings"),
-    saveSettings: (s: NotifySettings) => req<NotifySettings>("PUT", "/settings", s),
+    settings: () => req<Settings>("GET", "/settings"),
+    saveSettings: (s: Settings) => req<Settings>("PUT", "/settings", s),
     notifyTest: () => req<{ name: string; ok: boolean }[]>("POST", "/notify/test"),
+    proxyTest: (proxies: string, timeout = 10) =>
+      req<ProxyTestResponse>("POST", "/proxy/test", { proxies, timeout }),
+    proxyFetch: (api_url: string, protocol: string, count?: number) =>
+      req<ProxyFetchResponse>("POST", "/proxy/fetch", { api_url, protocol, count }),
     update: (channel: "stable" | "prerelease") =>
       req<{ current: string; update: ReleaseInfo | null }>("GET", `/update?channel=${channel}`),
     time: () => req<{ timeoffset: number; source: string }>("GET", "/time"),
