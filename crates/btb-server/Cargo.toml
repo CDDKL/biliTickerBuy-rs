@@ -12,6 +12,7 @@ bili-http.workspace = true
 bili-notify.workspace = true
 bili-project.workspace = true
 bili-purchase.workspace = true
+bili-proxy.workspace = true
 bili-time.workspace = true
 bili-update.workspace = true
 serde.workspace = true

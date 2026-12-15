@@ -333,3 +333,360 @@ fn settings_reject_invalid_values_without_writing() {
     assert!(e["error"].as_str().unwrap().contains("设置格式错误"), "{e}");
     assert_eq!(api.call("GET", "/api/settings", None).1["notifyRetries"], 3);
 }
+
+#[test]
+fn proxy_settings_roundtrip_normalize_and_validate() {
+    let (_s, api) = setup("proxy-settings");
+    let defaults = api.call("GET", "/api/settings", None).1;
+    assert_eq!(defaults["https_proxy"], "");
+    assert_eq!(defaults["proxyApiProtocol"], "auto");
+    assert_eq!(defaults["proxyIncludeDirect"], true);
+    assert_eq!(defaults["h2ConnectionsPerSourceIp"], 3);
+
+    let (st, v) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({
+            "https_proxy": "http://127.0.0.1:8080\nsocks5://127.0.0.1:1080",
+            "proxyApiUrl": "  http://example.invalid/api  ",
+            "proxyApiProtocol": "SOCKS5",
+            "proxyAssignmentStrategy": "local_fanout",
+            "proxyIncludeDirect": false,
+            "queueConcurrencyLimit": -3,
+            "h2ConnectionsPerSourceIp": 0,
+            "refreshIntervalMinCount": 5,
+            "refreshIntervalMaxCount": 9,
+        })),
+    );
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["https_proxy"],
+        "http://127.0.0.1:8080,socks5://127.0.0.1:1080"
+    );
+    assert_eq!(v["proxyApiUrl"], "http://example.invalid/api");
+    assert_eq!(v["proxyApiProtocol"], "socks5");
+    assert_eq!(v["proxyAssignmentStrategy"], "local_fanout");
+    assert_eq!(v["proxyIncludeDirect"], false);
+    assert_eq!(v["queueConcurrencyLimit"], 0);
+    assert_eq!(v["h2ConnectionsPerSourceIp"], 1);
+    assert_eq!(v["refreshIntervalMinCount"], 5);
+    assert_eq!(v["refreshIntervalMaxCount"], 9);
+
+    let g = api.call("GET", "/api/settings", None).1;
+    assert_eq!(g["https_proxy"], v["https_proxy"]);
+    assert_eq!(g["proxyIncludeDirect"], false);
+
+    let (st, e) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"proxyIncludeDirect": "not-a-bool"})),
+    );
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(e["error"].as_str().unwrap().contains("设置格式错误"), "{e}");
+    assert_eq!(
+        api.call("GET", "/api/settings", None).1["proxyIncludeDirect"],
+        false
+    );
+
+    let (st, _) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"queueConcurrencyLimit": "abc"})),
+    );
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn proxy_fetch_stores_pool_and_masked_message() {
+    let (s, api) = setup("proxy-fetch");
+    s.mock(
+        "GET",
+        "/proxy-api",
+        vec![MockResponse::json(json!({
+            "code": 0,
+            "data": {
+                "proxy_list": [
+                    {"ip": "8.8.8.8", "port": 12234},
+                    {"ip": "9.9.9.9", "port": 12235}
+                ]
+            }
+        }))],
+    );
+    let api_url = format!("{}/proxy-api?count=2&format=json&protocol=http", s.url());
+    let (st, r) = api.call(
+        "POST",
+        "/api/proxy/fetch",
+        Some(json!({"api_url": api_url, "protocol": "http", "count": 2})),
+    );
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["count"], 2);
+    assert_eq!(r["proxies"][0], "http://8.8.8.8:12234");
+    assert_eq!(r["proxies"][1], "http://9.9.9.9:12235");
+    assert!(r["message"].as_str().unwrap().contains("已获取 2 个代理"));
+    let g = api.call("GET", "/api/settings", None).1;
+    assert_eq!(g["https_proxy"], "http://8.8.8.8:12234,http://9.9.9.9:12235");
+    assert_eq!(g["proxyApiUrl"], api_url);
+    assert_eq!(g["proxyApiProtocol"], "http");
+
+    let (st, e) = api.call("POST", "/api/proxy/fetch", Some(json!({"api_url": ""})));
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{e}");
+}
+
+#[test]
+fn proxy_test_reports_direct_and_invalid_proxy() {
+    let (s, api) = setup("proxy-test");
+    s.mock(
+        "GET",
+        "/x/web-interface/nav",
+        vec![MockResponse::json(json!({"code": 0, "data": {"isLogin": false}}))],
+    );
+    let (st, r) = api.call(
+        "POST",
+        "/api/proxy/test",
+        Some(json!({"proxies": "http://127.0.0.1:1", "timeout": 5})),
+    );
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let results = r["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["proxy"], "直连");
+    assert_eq!(results[0]["status"], "success");
+    assert_eq!(results[1]["status"], "failed");
+    assert!(r["output"].as_str().unwrap().contains("代理连通性测试结果:"));
+    assert!(r["text"].as_str().unwrap().contains("测试统计: 1/2 个代理可用"));
+}
+
+#[test]
+fn start_task_rejects_empty_proxy_pool_when_direct_disabled() {
+    let s = MockServer::start();
+    bili(&s);
+    let dir = data_dir("proxy-disabled");
+    std::fs::create_dir_all(dir.join("configs")).unwrap();
+    std::fs::write(dir.join("configs/a.json"), "{}").unwrap();
+    let st = AppState::new(ServerConfig::offline(s.url(), dir)).unwrap();
+    let api = Api {
+        app: router(st),
+        rt: tokio::runtime::Runtime::new().unwrap(),
+    };
+    let (status, v) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"https_proxy": "", "proxyIncludeDirect": false})),
+    );
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let (status, e) = api.call(
+        "POST",
+        "/api/tasks",
+        Some(json!({"configs": ["a.json"], "interval_ms": 5, "notify": false})),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
+    assert!(e["error"].as_str().unwrap().contains("已关闭直连"), "{e}");
+}
+
+#[test]
+fn proxy_test_without_body_uses_saved_proxy() {
+    let (s, api) = setup("proxy-test-saved");
+    s.mock(
+        "GET",
+        "/x/web-interface/nav",
+        vec![MockResponse::json(json!({"code": 0, "data": {}}))],
+    );
+    api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"https_proxy": "http://127.0.0.1:1"})),
+    );
+    let (status, r) = api.call("POST", "/api/proxy/test", None);
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["results"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn draft_task_selects_account_edits_exports_and_deletes() {
+    let (_s, api) = setup("draft-task");
+    let (st, _) = api.call(
+        "POST",
+        "/api/auth/cookies",
+        Some(json!({"cookies": "SESSDATA=sess; bili_jct=csrf"})),
+    );
+    assert_eq!(st, StatusCode::OK);
+    let auth = api.call("GET", "/api/auth/state", None).1;
+    assert_eq!(auth["accounts"][0]["uid"], "10001");
+
+    // Selected account drives project/buyer/address lookup without switching accounts.
+    assert_eq!(
+        api.call("GET", "/api/project?input=77&uid=unknown", None).0,
+        StatusCode::BAD_REQUEST
+    );
+    let (st, ctx) = api.call("GET", "/api/project?input=77&uid=10001", None);
+    assert_eq!(st, StatusCode::OK, "{ctx}");
+    assert_eq!(ctx["username"], "alpha");
+    assert_eq!(ctx["ticket_options"][0]["price"], 10000);
+
+    let draft = json!({
+        "account_uid": "10001",
+        "project_input": "77",
+        "project_id": 77,
+        "ticket_index": 0,
+        "buyer_indices": [0],
+        "address_index": 0,
+        "buyer": "张三",
+        "tel": "1",
+        "time_start": "",
+        "interval_ms": 5,
+        "retry_limit": 1,
+        "prearm": false,
+        "max_rounds": 3,
+        "notify": false
+    });
+    let (st, created) = api.call("POST", "/api/tasks", Some(draft.clone()));
+    assert_eq!(st, StatusCode::OK, "{created}");
+    let id = created["task_ids"][0].as_u64().unwrap();
+    assert_eq!(created["task"]["account_uid"], "10001");
+    assert_eq!(created["task"]["account_name"], "alpha");
+    assert_eq!(created["task"]["project_name"], "BW");
+    assert_eq!(created["task"]["buyer"], "张三");
+
+    let mut task = Value::Null;
+    for _ in 0..100 {
+        task = api.call("GET", "/api/tasks", None).1[0].clone();
+        if task["status"] != "running" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(task["status"], "success", "{task}");
+    assert_eq!(task["id"], id);
+
+    // Export returns the complete config (cookies included) for the explicit action.
+    let (st, cfg) = api.call("GET", &format!("/api/tasks/{id}/config"), None);
+    assert_eq!(st, StatusCode::OK, "{cfg}");
+    assert_eq!(cfg["buyer"], "张三");
+    assert_eq!(cfg["cookies"][0]["value"], "sess");
+
+    // Editing a stopped task regenerates its config and resets it to idle.
+    let mut edited = draft.clone();
+    edited["buyer"] = json!("李四");
+    edited["interval_ms"] = json!(150);
+    let (st, updated) = api.call("PUT", &format!("/api/tasks/{id}"), Some(edited.clone()));
+    assert_eq!(st, StatusCode::OK, "{updated}");
+    assert_eq!(updated["status"], "idle");
+    assert_eq!(updated["buyer"], "李四");
+    assert_eq!(updated["interval_ms"], 150);
+
+    let (st, started) = api.call("POST", &format!("/api/tasks/{id}/start"), None);
+    assert_eq!(st, StatusCode::OK, "{started}");
+    assert_eq!(started["status"], "running");
+    for _ in 0..100 {
+        let status = api.call("GET", "/api/tasks", None).1[0]["status"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if status != "running" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(api.call("GET", "/api/tasks", None).1[0]["status"], "success");
+
+    let (st, removed) = api.call("DELETE", &format!("/api/tasks/{id}"), None);
+    assert_eq!(st, StatusCode::OK, "{removed}");
+    assert_eq!(removed["removed"], id);
+    assert_eq!(api.call("GET", "/api/tasks", None).1, json!([]));
+    assert_eq!(
+        api.call("GET", &format!("/api/tasks/{id}/config"), None).0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[test]
+fn draft_task_validates_selection_and_start_time() {
+    let (_s, api) = setup("draft-errors");
+    api.call(
+        "POST",
+        "/api/auth/cookies",
+        Some(json!({"cookies": "SESSDATA=sess"})),
+    );
+    api.call("GET", "/api/project?input=77&uid=10001", None);
+    let mut draft = json!({
+        "account_uid": "10001",
+        "project_input": "77",
+        "project_id": 77,
+        "ticket_index": 0,
+        "buyer_indices": [0],
+        "address_index": 0,
+        "buyer": "张三",
+        "tel": "1",
+        "time_start": "",
+        "interval_ms": 5,
+        "notify": false
+    });
+    draft["time_start"] = json!("tomorrow");
+    let (st, e) = api.call("POST", "/api/tasks", Some(draft.clone()));
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{e}");
+    assert!(e["error"].as_str().unwrap().contains("时间格式错误"), "{e}");
+
+    draft["time_start"] = json!("");
+    draft["ticket_index"] = json!(99);
+    let (st, _) = api.call("POST", "/api/tasks", Some(draft));
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn saved_tasks_survive_server_restart() {
+    let s = MockServer::start();
+    bili(&s);
+    let dir = data_dir("task-restart");
+    let api = Api {
+        app: router(AppState::new(ServerConfig::offline(s.url(), dir.clone())).unwrap()),
+        rt: tokio::runtime::Runtime::new().unwrap(),
+    };
+    api.call(
+        "POST",
+        "/api/auth/cookies",
+        Some(json!({"cookies": "SESSDATA=sess"})),
+    );
+    api.call("GET", "/api/project?input=77&uid=10001", None);
+    let draft = json!({
+        "account_uid": "10001",
+        "project_input": "77",
+        "project_id": 77,
+        "ticket_index": 0,
+        "buyer_indices": [0],
+        "address_index": 0,
+        "buyer": "张三",
+        "tel": "1",
+        "time_start": "",
+        "interval_ms": 5,
+        "retry_limit": 1,
+        "prearm": false,
+        "max_rounds": 3,
+        "notify": false
+    });
+    let id = api.call("POST", "/api/tasks", Some(draft)).1["task_ids"][0]
+        .as_u64()
+        .unwrap();
+    for _ in 0..100 {
+        let status = api.call("GET", "/api/tasks", None).1[0]["status"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if status != "running" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(api);
+
+    let restarted = Api {
+        app: router(AppState::new(ServerConfig::offline(s.url(), dir)).unwrap()),
+        rt: tokio::runtime::Runtime::new().unwrap(),
+    };
+    let tasks = restarted.call("GET", "/api/tasks", None).1;
+    assert_eq!(tasks[0]["id"], id);
+    assert_eq!(tasks[0]["status"], "success");
+    assert_eq!(tasks[0]["account_name"], "alpha");
+    assert!(tasks[0]["ticket_display"]
+        .as_str()
+        .unwrap()
+        .contains("Day1 - VIP"));
+}

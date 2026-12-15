@@ -130,10 +130,19 @@ dependencies = [
 name = "bili-http"
 version = "0.1.0"
 dependencies = [
+ "bili-proxy",
  "bili-testkit",
+ "bytes",
+ "h2",
+ "http",
+ "percent-encoding",
+ "rustls",
  "serde_json",
  "thiserror",
+ "tokio",
  "ureq",
+ "url",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -164,7 +173,12 @@ name = "bili-proxy"
 version = "0.1.0"
 dependencies = [
  "bili-core",
+ "percent-encoding",
+ "regex",
  "serde",
+ "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]
@@ -241,6 +255,7 @@ dependencies = [
  "bili-http",
  "bili-notify",
  "bili-project",
+ "bili-proxy",
  "bili-purchase",
  "bili-testkit",
  "bili-time",

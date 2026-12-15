@@ -12,10 +12,11 @@ use bili_notify::{NotifierConfig, NotifierManager, NotifyEndpoints};
 use bili_project::{PurchaseContext, Selection};
 use bili_purchase::flow::{BuyOptions, BuyOutcome, Buyer, TimeUtilClock};
 use bili_purchase::throttle::SharedLimiter;
-use serde::Deserialize;
+use bili_proxy::{build_task_proxy_list, fetch_proxy_api, mask_proxy_api_url, ProxyTester};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path as StdPath, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -79,24 +80,115 @@ impl ServerConfig {
     }
 }
 
-struct Task {
+/// A saved ticket-buying task, including the ticket selection needed to edit it
+/// and the runtime status/result shown on its card.
+#[derive(Clone, Serialize, Deserialize)]
+struct TaskEntry {
     id: u64,
     name: String,
+    #[serde(default)]
+    account_uid: String,
+    #[serde(default)]
+    account_name: String,
+    #[serde(default)]
+    project_input: String,
+    #[serde(default)]
+    date: Option<String>,
+    #[serde(default)]
+    project_id: i64,
+    #[serde(default)]
+    project_url: String,
+    #[serde(default)]
+    project_name: String,
+    #[serde(default)]
+    ticket_display: String,
+    #[serde(default)]
+    sale_start: String,
+    #[serde(default)]
+    ticket_index: usize,
+    #[serde(default)]
+    buyer_indices: Vec<usize>,
+    #[serde(default)]
+    address_index: usize,
+    #[serde(default)]
+    buyer: String,
+    #[serde(default)]
+    tel: String,
+    #[serde(default)]
+    time_start: String,
+    #[serde(default)]
+    interval_ms: u64,
+    #[serde(default)]
+    retry_limit: usize,
+    #[serde(default)]
+    max_rounds: Option<usize>,
+    #[serde(default = "yes")]
+    notify: bool,
+    #[serde(default = "yes")]
+    prearm: bool,
+    #[serde(default)]
+    created_at: u64,
+    #[serde(default)]
+    updated_at: u64,
+    #[serde(default)]
     status: String,
-    running: Arc<AtomicBool>,
+    #[serde(default)]
     result: Option<Value>,
+    #[serde(skip)]
+    running: Option<Arc<AtomicBool>>,
+}
+
+/// Current wall-clock time in milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Loads saved tasks from `<data_dir>/tasks.json`; interrupted runs become stopped.
+fn load_tasks_file(dir: &StdPath) -> std::io::Result<BTreeMap<u64, TaskEntry>> {
+    let path = dir.join("tasks.json");
+    if !path.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    let raw = std::fs::read_to_string(&path)?;
+    let mut list: Vec<TaskEntry> =
+        serde_json::from_str(&raw).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut map = BTreeMap::new();
+    for mut t in list.drain(..) {
+        t.running = None;
+        if t.status == "running" || t.status == "queued" {
+            t.status = "stopped".into();
+            t.result = Some(json!({"message": "服务已重启"}));
+        }
+        if t.status.is_empty() {
+            t.status = "idle".into();
+        }
+        map.insert(t.id, t);
+    }
+    Ok(map)
+}
+
+/// Persists the task list to `<data_dir>/tasks.json` while holding the task lock
+/// so concurrent run completions cannot overwrite a newer snapshot.
+fn persist_tasks(s: &AppState) -> std::io::Result<()> {
+    let tasks = s.0.tasks.lock().unwrap();
+    let list: Vec<&TaskEntry> = tasks.values().collect();
+    let path = s.0.cfg.data_dir.join("tasks.json");
+    std::fs::write(path, serde_json::to_string_pretty(&list).unwrap())
 }
 
 pub struct Inner {
     cfg: ServerConfig,
     cookies: CookieManager,
     settings: KvStore,
-    tasks: Mutex<BTreeMap<u64, Task>>,
+    tasks: Mutex<BTreeMap<u64, TaskEntry>>,
     log: Mutex<VecDeque<Value>>,
     tx: broadcast::Sender<Value>,
     seq: AtomicU64,
     task_seq: AtomicU64,
-    contexts: Mutex<BTreeMap<i64, PurchaseContext>>,
+    contexts: Mutex<BTreeMap<(String, i64), PurchaseContext>>,
     time: Mutex<bili_time::TimeUtil>,
 }
 
@@ -108,16 +200,18 @@ impl AppState {
         std::fs::create_dir_all(cfg.data_dir.join("configs"))?;
         let cookies = CookieManager::new(KvStore::open(cfg.data_dir.join("cookies.json"))?);
         let settings = KvStore::open(cfg.data_dir.join("config.json"))?;
+        let tasks = load_tasks_file(&cfg.data_dir)?;
+        let max_id = tasks.keys().copied().max().unwrap_or(0);
         let mut time = bili_time::TimeUtil::new(&cfg.endpoints.show);
         time.ntp_servers = cfg.ntp_servers.clone();
         Ok(Self(Arc::new(Inner {
             cookies,
             settings,
-            tasks: Default::default(),
+            tasks: Mutex::new(tasks),
             log: Default::default(),
             tx: broadcast::channel(1024).0,
             seq: AtomicU64::new(0),
-            task_seq: AtomicU64::new(0),
+            task_seq: AtomicU64::new(max_id),
             contexts: Default::default(),
             time: Mutex::new(time),
             cfg,
@@ -127,6 +221,14 @@ impl AppState {
         let c = BiliClient::new(self.0.cfg.endpoints.clone());
         if let Ok(ck) = self.0.cookies.get_cookies(false) {
             c.set_cookie_header(bili_auth::cookies_header(&ck));
+        }
+        c
+    }
+    /// Builds a client preloaded with explicitly selected account cookies.
+    fn client_with_cookies(&self, cookies: &[Cookie]) -> BiliClient {
+        let c = BiliClient::new(self.0.cfg.endpoints.clone());
+        if !cookies.is_empty() {
+            c.set_cookie_header(bili_auth::cookies_header(cookies));
         }
         c
     }
@@ -180,17 +282,24 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/qr/poll", post(qr_poll))
         .route("/auth/cookies", post(import_cookies))
         .route("/auth/phone", put(set_phone))
-        .route("/accounts/{uid}/switch", post(switch_account))
         .route("/accounts/{uid}", delete(remove_account))
         .route("/project", get(project_context))
         .route("/configs", get(list_configs).post(generate_config))
         .route("/configs/{name}", get(read_config).delete(delete_config))
         .route("/tasks", get(list_tasks).post(start_tasks))
+        .route(
+            "/tasks/{id}",
+            put(update_task).delete(delete_task),
+        )
+        .route("/tasks/{id}/start", post(start_task))
+        .route("/tasks/{id}/config", get(task_config))
         .route("/tasks/{id}/stop", post(stop_task))
         .route("/logs", get(log_snapshot))
         .route("/logs/stream", get(log_stream))
         .route("/settings", get(get_settings).put(put_settings))
         .route("/notify/test", post(notify_test))
+        .route("/proxy/test", post(proxy_test))
+        .route("/proxy/fetch", post(proxy_fetch))
         .route("/update", get(check_update))
         .route("/time", get(time_state))
         .route("/time/sync", post(time_sync))
@@ -328,11 +437,6 @@ async fn set_phone(State(s): State<AppState>, Json(b): Json<Value>) -> ApiResult
     Ok(Json(json!({"phone": p})))
 }
 
-async fn switch_account(State(s): State<AppState>, Path(uid): Path<String>) -> ApiResult {
-    let a = s.0.cookies.switch_account(&uid).map_err(bad)?;
-    Ok(Json(json!({"uid": a.uid, "name": a.name})))
-}
-
 async fn remove_account(State(s): State<AppState>, Path(uid): Path<String>) -> ApiResult {
     s.0.cookies.remove_account(&uid).map_err(bad)?;
     Ok(Json(json!({"removed": uid})))
@@ -344,17 +448,43 @@ struct ProjectQuery {
     input: String,
     #[serde(default)]
     date: Option<String>,
+    /// Selected account uid; omitted falls back to the active login cookies.
+    #[serde(default)]
+    uid: Option<String>,
+}
+
+/// Resolves account cookies for an optional selected uid, falling back to active cookies.
+fn resolve_account_cookies(
+    s: &AppState,
+    uid: Option<&str>,
+) -> Result<(String, Vec<Cookie>), ApiError> {
+    match uid {
+        Some(uid) => {
+            let account = s
+                .0
+                .cookies
+                .find_by_uid(uid)
+                .ok_or_else(|| bad(format!("账号不存在：{uid}")))?;
+            Ok((account.name, account.cookies))
+        }
+        None => Ok((
+            String::new(),
+            s.0.cookies.get_cookies(false).unwrap_or_default(),
+        )),
+    }
 }
 
 async fn project_context(State(s): State<AppState>, Query(q): Query<ProjectQuery>) -> ApiResult {
     blocking(move || {
-        let c = s.client();
-        let me =
-            s.0.cookies
-                .get_cookies(false)
-                .ok()
-                .map(|ck| bili_auth::fetch_username(&c, &ck))
-                .unwrap_or_else(|| "Not login".into());
+        let (account_name, cookies) = resolve_account_cookies(&s, q.uid.as_deref())?;
+        let c = s.client_with_cookies(&cookies);
+        let me = if q.uid.is_some() {
+            account_name
+        } else if cookies.is_empty() {
+            "Not login".into()
+        } else {
+            bili_auth::fetch_username(&c, &cookies)
+        };
         let phone = s.0.cookies.phone().unwrap_or_default();
         let ctx =
             bili_project::fetch_purchase_context(&c, &q.input, q.date.as_deref(), &me, &phone)
@@ -362,7 +492,7 @@ async fn project_context(State(s): State<AppState>, Query(q): Query<ProjectQuery
         s.0.contexts
             .lock()
             .unwrap()
-            .insert(ctx.project_id, ctx.clone());
+            .insert((q.uid.unwrap_or_default(), ctx.project_id), ctx.clone());
         Ok(Json(serde_json::to_value(ctx).unwrap()))
     })
     .await
@@ -371,6 +501,8 @@ async fn project_context(State(s): State<AppState>, Query(q): Query<ProjectQuery
 #[derive(Deserialize)]
 struct GenerateBody {
     project_id: i64,
+    #[serde(default)]
+    uid: Option<String>,
     #[serde(flatten)]
     selection: Selection,
 }
@@ -380,10 +512,10 @@ async fn generate_config(State(s): State<AppState>, Json(b): Json<GenerateBody>)
         s.0.contexts
             .lock()
             .unwrap()
-            .get(&b.project_id)
+            .get(&(b.uid.clone().unwrap_or_default(), b.project_id))
             .cloned()
             .ok_or_else(|| bad("请先查询活动"))?;
-    let cookies = s.0.cookies.get_cookies(false).unwrap_or_default();
+    let (_, cookies) = resolve_account_cookies(&s, b.uid.as_deref())?;
     let cfg = bili_project::build_ticket_config(&ctx, &b.selection, &cookies).map_err(bad)?;
     let name = bili_project::config_file_name(&cfg);
     std::fs::write(
@@ -453,9 +585,10 @@ async fn delete_config(State(s): State<AppState>, Path(name): Path<String>) -> A
     Ok(Json(json!({"removed": name})))
 }
 
-// ---------------- go tab (tab/go.py) ----------------
-#[derive(Deserialize)]
+// ---------------- tasks (merged config + go page) ----------------
+#[derive(Clone, Deserialize)]
 struct StartBody {
+    #[serde(default)]
     configs: Vec<String>,
     #[serde(default)]
     time_start: String,
@@ -469,12 +602,494 @@ struct StartBody {
     notify: bool,
     #[serde(default = "yes")]
     prearm: bool,
+    /// New task draft fields (merged add-task modal).
+    #[serde(default)]
+    account_uid: Option<String>,
+    #[serde(default)]
+    project_input: String,
+    #[serde(default)]
+    date: Option<String>,
+    #[serde(default)]
+    project_id: Option<i64>,
+    #[serde(default)]
+    ticket_index: Option<usize>,
+    #[serde(default)]
+    buyer_indices: Option<Vec<usize>>,
+    #[serde(default)]
+    address_index: Option<usize>,
+    #[serde(default)]
+    buyer: Option<String>,
+    #[serde(default)]
+    tel: Option<String>,
+    #[serde(default)]
+    phone: Option<String>,
 }
 fn yes() -> bool {
     true
 }
 
+impl StartBody {
+    /// Returns whether this request creates one task from a ticket selection.
+    fn is_draft(&self) -> bool {
+        self.project_id.is_some()
+            || self.account_uid.is_some()
+            || !self.project_input.trim().is_empty()
+    }
+
+    /// Extracts the ticket/buyer/address selection from a draft body.
+    fn selection(&self) -> Option<Selection> {
+        Some(Selection {
+            ticket_index: self.ticket_index?,
+            buyer_indices: self.buyer_indices.clone()?,
+            address_index: self.address_index?,
+            buyer: self.buyer.clone()?,
+            tel: self.tel.clone()?,
+            phone: self.phone.clone(),
+        })
+    }
+}
+
+/// Fully resolved per-run parameters stored on each task.
+#[derive(Clone)]
+struct RunParams {
+    time_start: String,
+    interval_ms: u64,
+    retry_limit: usize,
+    max_rounds: Option<usize>,
+    notify: bool,
+    prearm: bool,
+}
+
+/// Validates the optional Beijing start time (`YYYY-MM-DD HH:MM:SS`).
+fn validate_start_time(time_start: &str) -> Result<(), ApiError> {
+    if !time_start.is_empty()
+        && bili_purchase::helpers::parse_beijing_time(time_start).is_none()
+    {
+        return Err(bad("时间格式错误，应为 YYYY-MM-DD HH:MM:SS"));
+    }
+    Ok(())
+}
+
+/// Builds the effective per-task proxy list, rejecting an empty pool.
+fn effective_task_proxies(s: &AppState) -> Result<Vec<String>, ApiError> {
+    let proxy_string = misc_string(s, "https_proxy");
+    let include_direct = misc_bool(s, "proxyIncludeDirect");
+    let proxies = build_task_proxy_list(Some(&proxy_string), include_direct);
+    if proxies.is_empty() {
+        return Err(bad("已关闭直连，请至少配置一个代理。"));
+    }
+    Ok(proxies)
+}
+
+/// Resolves request interval/retry overrides against saved settings defaults.
+fn resolve_run_params(s: &AppState, b: &StartBody) -> RunParams {
+    RunParams {
+        time_start: b.time_start.trim().to_string(),
+        interval_ms: b
+            .interval_ms
+            .unwrap_or_else(|| misc_i64(s, "requestInterval").max(1) as u64)
+            .max(1),
+        retry_limit: b
+            .retry_limit
+            .unwrap_or_else(|| misc_i64(s, "createRetryLimit").max(1) as usize)
+            .max(1),
+        max_rounds: b.max_rounds,
+        notify: b.notify,
+        prearm: b.prearm,
+    }
+}
+
+/// Returns the initial task status for the configured proxy strategy.
+fn initial_task_status(s: &AppState) -> &'static str {
+    if misc_string(s, "proxyAssignmentStrategy") == "queue" {
+        "queued"
+    } else {
+        "running"
+    }
+}
+
+/// Snapshot of persisted runtime settings used when launching tasks.
+#[derive(Clone)]
+struct TaskSettings {
+    batch_size: usize,
+    rate_limit_delay_ms: u64,
+    refresh_interval_min_count: i64,
+    refresh_interval_max_count: i64,
+    proxy_failure_threshold: u32,
+    proxy_cooldown_seconds: f64,
+    h2_connections_per_source_ip: usize,
+    fanout: bool,
+    use_local_time: bool,
+}
+
+impl TaskSettings {
+    /// Reads the task runtime settings from the persisted `config.json` store.
+    fn load(s: &AppState) -> Self {
+        Self {
+            batch_size: misc_i64(s, "createRequestBatchSize").max(1) as usize,
+            rate_limit_delay_ms: misc_i64(s, "rateLimitDelayMs").max(0) as u64,
+            refresh_interval_min_count: misc_i64(s, "refreshIntervalMinCount").max(0),
+            refresh_interval_max_count: misc_i64(s, "refreshIntervalMaxCount").max(0),
+            proxy_failure_threshold: misc_i64(s, "proxyMaxConsecutiveFailures").max(1) as u32,
+            proxy_cooldown_seconds: misc_i64(s, "proxyCooldownSeconds").max(1) as f64,
+            h2_connections_per_source_ip: misc_i64(s, "h2ConnectionsPerSourceIp").max(1) as usize,
+            fanout: misc_string(s, "proxyAssignmentStrategy") == "local_fanout",
+            use_local_time: misc_bool(s, "useLocalTime"),
+        }
+    }
+
+    /// Builds per-task buy options from resolved run parameters and settings.
+    fn buy_options(
+        &self,
+        p: &RunParams,
+        limiter: Arc<SharedLimiter>,
+        gap: Duration,
+    ) -> BuyOptions {
+        BuyOptions {
+            time_start: p.time_start.clone(),
+            retry_limit: p.retry_limit,
+            batch_size: self.batch_size,
+            request_interval: gap,
+            rate_limit_delay: Duration::from_millis(self.rate_limit_delay_ms),
+            min_request_gap: gap,
+            limiter: Some(limiter),
+            max_rounds: p.max_rounds,
+            prearm: p.prearm,
+            refresh_interval_min_count: self.refresh_interval_min_count,
+            refresh_interval_max_count: self.refresh_interval_max_count,
+            create_request_proxy_strategy: if self.fanout {
+                "local_fanout".to_string()
+            } else {
+                "standard".to_string()
+            },
+            h2_connections_per_source_ip: self.h2_connections_per_source_ip,
+            ..Default::default()
+        }
+    }
+}
+
+/// Builds a blocking HTTP client for one task with its proxy list and options.
+fn build_task_client(
+    s: &AppState,
+    settings: &TaskSettings,
+    proxies: &[String],
+) -> Result<BiliClient, String> {
+    let proxy_string = if proxies.is_empty() {
+        "none".to_string()
+    } else {
+        proxies.join(",")
+    };
+    let pool = if settings.fanout {
+        Some(proxies.to_vec())
+    } else {
+        None
+    };
+    let options = bili_http::BiliClientOptions {
+        proxy: proxy_string,
+        proxy_failure_threshold: settings.proxy_failure_threshold,
+        proxy_cooldown_seconds: settings.proxy_cooldown_seconds,
+        h2_client_factory: if settings.fanout {
+            Some(bili_http::local_fanout_h2_factory())
+        } else {
+            None
+        },
+        h2_client_options: bili_http::H2ClientOptions {
+            proxy_pool: pool,
+            connections_per_source_ip: settings.h2_connections_per_source_ip,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    BiliClient::with_options(s.0.cfg.endpoints.clone(), options).map_err(|e| e.to_string())
+}
+
+/// Splits the effective proxy pool across tasks round-robin (balanced mode).
+fn split_task_proxies(proxies: &[String], task_num: usize) -> Vec<Vec<String>> {
+    let mut assigned: Vec<Vec<String>> = vec![Vec::new(); task_num];
+    if task_num == 0 {
+        return assigned;
+    }
+    for (i, proxy) in proxies.iter().enumerate() {
+        assigned[i % task_num].push(proxy.clone());
+    }
+    assigned
+}
+
+/// JSON representation returned by task list/create/update endpoints.
+fn task_card(t: &TaskEntry) -> Value {
+    serde_json::to_value(t).unwrap()
+}
+
+/// Inserts a new task entry into the task map and returns it with its stop flag.
+fn register_task_entry(
+    s: &AppState,
+    mut entry: TaskEntry,
+    status: &str,
+) -> (TaskEntry, Arc<AtomicBool>) {
+    let id = s.0.task_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let running = Arc::new(AtomicBool::new(true));
+    entry.id = id;
+    entry.status = status.to_string();
+    entry.result = None;
+    entry.running = Some(running.clone());
+    s.0.tasks.lock().unwrap().insert(id, entry.clone());
+    (entry, running)
+}
+
+/// Returns an available config filename, suffixing `_2`, `_3` on collisions.
+fn unique_config_file_name(dir: &StdPath, base: &str) -> String {
+    if !dir.join(base).exists() {
+        return base.to_string();
+    }
+    let stem = base.strip_suffix(".json").unwrap_or(base);
+    for i in 2u64.. {
+        let candidate = format!("{stem}_{i}.json");
+        if !dir.join(&candidate).exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+/// Writes a newly generated config under a unique filename.
+fn write_new_config(s: &AppState, cfg: &Value) -> std::io::Result<String> {
+    let dir = s.0.cfg.data_dir.join("configs");
+    std::fs::create_dir_all(&dir)?;
+    let name = unique_config_file_name(&dir, &bili_project::config_file_name(cfg));
+    std::fs::write(dir.join(&name), serde_json::to_string_pretty(cfg).unwrap())?;
+    Ok(name)
+}
+
+/// Builds a persisted task record from a legacy uploaded/generated config.
+fn legacy_task_record(name: &str, cfg: &Value, params: &RunParams) -> TaskEntry {
+    let text = |k: &str| cfg.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let project_id = cfg["project_id"].as_i64().unwrap_or(0);
+    let detail = text("detail");
+    let now = now_ms();
+    TaskEntry {
+        id: 0,
+        name: name.to_string(),
+        account_uid: String::new(),
+        account_name: text("username"),
+        project_input: if project_id > 0 {
+            project_id.to_string()
+        } else {
+            String::new()
+        },
+        date: None,
+        project_id,
+        project_url: if project_id > 0 {
+            format!("https://show.bilibili.com/platform/detail.html?id={project_id}")
+        } else {
+            String::new()
+        },
+        project_name: if detail.is_empty() {
+            name.to_string()
+        } else {
+            detail.clone()
+        },
+        ticket_display: detail,
+        sale_start: text("sale_start"),
+        ticket_index: 0,
+        buyer_indices: vec![],
+        address_index: 0,
+        buyer: text("buyer"),
+        tel: text("tel"),
+        time_start: params.time_start.clone(),
+        interval_ms: params.interval_ms,
+        retry_limit: params.retry_limit,
+        max_rounds: params.max_rounds,
+        notify: params.notify,
+        prearm: params.prearm,
+        created_at: now,
+        updated_at: now,
+        status: String::new(),
+        result: None,
+        running: None,
+    }
+}
+
+/// Spawns task runner threads using the configured proxy assignment strategy.
+fn spawn_task_runs(
+    s: &AppState,
+    items: Vec<(u64, String, Value, Arc<AtomicBool>)>,
+    params: &RunParams,
+    settings: &TaskSettings,
+    task_proxies: &[String],
+) {
+    let strategy = misc_string(s, "proxyAssignmentStrategy");
+    let gap = Duration::from_millis(params.interval_ms.max(1));
+    let limiter = SharedLimiter::every(gap); // one bucket across accounts started together
+
+    if strategy == "queue" {
+        let queue_limit = misc_i64(s, "queueConcurrencyLimit");
+        let mut worker_count = task_proxies.len();
+        if queue_limit > 0 {
+            worker_count = worker_count.min(queue_limit as usize);
+        }
+        worker_count = worker_count.min(items.len()).max(1);
+        let pending: VecDeque<(u64, String, Value, Arc<AtomicBool>)> =
+            items.into_iter().collect();
+        let pending = std::sync::Arc::new(Mutex::new(pending));
+        let opts_base = settings.buy_options(params, limiter.clone(), gap);
+        let notify = params.notify;
+        for worker_idx in 0..worker_count {
+            let slot_proxy = vec![task_proxies[worker_idx % task_proxies.len()].clone()];
+            let pending = pending.clone();
+            let st = s.clone();
+            let opts = opts_base.clone();
+            let settings = settings.clone();
+            let limiter = limiter.clone();
+            std::thread::spawn(move || loop {
+                let next = pending.lock().unwrap().pop_front();
+                let Some((id, name, cfg, running)) = next else {
+                    return;
+                };
+                if !running.load(Ordering::SeqCst) {
+                    if let Some(t) = st.0.tasks.lock().unwrap().get_mut(&id) {
+                        t.status = "stopped".into();
+                        t.result = Some(json!({"message": "已停止"}));
+                    }
+                    let _ = persist_tasks(&st);
+                    st.emit(
+                        Some(id),
+                        json!({"kind": "task_end", "status": "stopped", "message": "任务结束：stopped"}),
+                    );
+                    continue;
+                }
+                if let Some(t) = st.0.tasks.lock().unwrap().get_mut(&id) {
+                    t.status = "running".into();
+                }
+                let mut worker_opts = opts.clone();
+                worker_opts.limiter = Some(limiter.clone());
+                run_task(
+                    st.clone(),
+                    id,
+                    name,
+                    cfg,
+                    worker_opts,
+                    running,
+                    notify,
+                    settings.clone(),
+                    slot_proxy.clone(),
+                );
+            });
+        }
+        return;
+    }
+
+    if strategy == "local_fanout" {
+        for (id, name, cfg, running) in items {
+            let opts = settings.buy_options(params, limiter.clone(), gap);
+            let st = s.clone();
+            let notify = params.notify;
+            let settings = settings.clone();
+            let proxies = task_proxies.to_vec();
+            std::thread::spawn(move || {
+                run_task(st, id, name, cfg, opts, running, notify, settings, proxies)
+            });
+        }
+        return;
+    }
+
+    let assigned = split_task_proxies(task_proxies, items.len());
+    for ((id, name, cfg, running), proxies) in items.into_iter().zip(assigned) {
+        let opts = settings.buy_options(params, limiter.clone(), gap);
+        let st = s.clone();
+        let notify = params.notify;
+        let settings = settings.clone();
+        std::thread::spawn(move || {
+            run_task(st, id, name, cfg, opts, running, notify, settings, proxies)
+        });
+    }
+}
+
+/// Creates a persisted task from the add/edit modal draft, writes its config, and starts it.
+async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
+    validate_start_time(&b.time_start)?;
+    let task_proxies = effective_task_proxies(&s)?;
+    let selection = b
+        .selection()
+        .ok_or_else(|| bad("请先查询活动并选择票档、购票人和收货地址"))?;
+    let uid = b
+        .account_uid
+        .clone()
+        .ok_or_else(|| bad("请选择抢票账号"))?;
+    let account = s
+        .0
+        .cookies
+        .find_by_uid(&uid)
+        .ok_or_else(|| bad(format!("账号不存在：{uid}")))?;
+    let project_id = b.project_id.ok_or_else(|| bad("请先查询活动"))?;
+    let ctx = s
+        .0
+        .contexts
+        .lock()
+        .unwrap()
+        .get(&(uid.clone(), project_id))
+        .cloned()
+        .ok_or_else(|| bad("请先查询活动"))?;
+    let cfg = bili_project::build_ticket_config(&ctx, &selection, &account.cookies).map_err(bad)?;
+    let ticket = ctx
+        .ticket_options
+        .get(selection.ticket_index)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let name = write_new_config(&s, &cfg).map_err(upstream)?;
+    let params = resolve_run_params(&s, &b);
+    let now = now_ms();
+    let record = TaskEntry {
+        id: 0,
+        name,
+        account_uid: uid,
+        account_name: account.name,
+        project_input: if b.project_input.trim().is_empty() {
+            ctx.project_url.clone()
+        } else {
+            b.project_input.trim().to_string()
+        },
+        date: b.date,
+        project_id: ctx.project_id,
+        project_url: ctx.project_url,
+        project_name: ctx.project_name,
+        ticket_display: ticket["display"].as_str().unwrap_or("").to_string(),
+        sale_start: cfg["sale_start"].as_str().unwrap_or("").to_string(),
+        ticket_index: selection.ticket_index,
+        buyer_indices: selection.buyer_indices,
+        address_index: selection.address_index,
+        buyer: selection.buyer.trim().to_string(),
+        tel: selection.tel.trim().to_string(),
+        time_start: params.time_start.clone(),
+        interval_ms: params.interval_ms,
+        retry_limit: params.retry_limit,
+        max_rounds: params.max_rounds,
+        notify: params.notify,
+        prearm: params.prearm,
+        created_at: now,
+        updated_at: now,
+        status: String::new(),
+        result: None,
+        running: None,
+    };
+    let status = initial_task_status(&s);
+    let (entry, running) = register_task_entry(&s, record, status);
+    persist_tasks(&s).map_err(upstream)?;
+    let settings = TaskSettings::load(&s);
+    spawn_task_runs(
+        &s,
+        vec![(entry.id, entry.name.clone(), cfg, running)],
+        &params,
+        &settings,
+        &task_proxies,
+    );
+    Ok(Json(json!({"task_ids": [entry.id], "task": task_card(&entry)})))
+}
+
+/// Legacy batch start from saved config filenames; also persists each task card.
 async fn start_tasks(State(s): State<AppState>, Json(b): Json<StartBody>) -> ApiResult {
+    if b.is_draft() {
+        return create_draft_task(s, b).await;
+    }
     if b.configs.is_empty() {
         return Err(bad("请至少选择一个配置"));
     }
@@ -483,47 +1098,225 @@ async fn start_tasks(State(s): State<AppState>, Json(b): Json<StartBody>) -> Api
         .iter()
         .map(|n| load_config(&s, n).map(|c| (n.clone(), c)))
         .collect::<Result<_, _>>()?;
-    if !b.time_start.is_empty()
-        && bili_purchase::helpers::parse_beijing_time(&b.time_start).is_none()
-    {
-        return Err(bad("时间格式错误，应为 YYYY-MM-DD HH:MM:SS"));
-    }
-    let gap = Duration::from_millis(b.interval_ms.unwrap_or(300).max(1));
-    let limiter = SharedLimiter::every(gap); // one bucket across accounts started together
+    validate_start_time(&b.time_start)?;
+    let task_proxies = effective_task_proxies(&s)?;
+    let settings = TaskSettings::load(&s);
+    let params = resolve_run_params(&s, &b);
+    let status = initial_task_status(&s);
     let mut ids = vec![];
+    let mut items = vec![];
     for (name, cfg) in configs {
-        let id = s.0.task_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let running = Arc::new(AtomicBool::new(true));
-        s.0.tasks.lock().unwrap().insert(
-            id,
-            Task {
-                id,
-                name: name.clone(),
-                status: "running".into(),
-                running: running.clone(),
-                result: None,
-            },
-        );
-        let opts = BuyOptions {
-            time_start: b.time_start.clone(),
-            retry_limit: b
-                .retry_limit
-                .unwrap_or(bili_purchase::flow::DEFAULT_CREATE_RETRY_LIMIT),
-            request_interval: gap,
-            min_request_gap: gap,
-            limiter: Some(limiter.clone()),
-            max_rounds: b.max_rounds,
-            prearm: b.prearm,
-            ..Default::default()
-        };
-        let st = s.clone();
-        let notify = b.notify;
-        std::thread::spawn(move || run_task(st, id, name, cfg, opts, running, notify));
-        ids.push(id);
+        let record = legacy_task_record(&name, &cfg, &params);
+        let (entry, running) = register_task_entry(&s, record, status);
+        ids.push(entry.id);
+        items.push((entry.id, entry.name.clone(), cfg, running));
     }
+    persist_tasks(&s).map_err(upstream)?;
+    spawn_task_runs(&s, items, &params, &settings, &task_proxies);
     Ok(Json(json!({"task_ids": ids})))
 }
 
+/// Updates a stopped task: regenerates its config and resets it to idle.
+async fn update_task(
+    State(s): State<AppState>,
+    Path(id): Path<u64>,
+    Json(b): Json<StartBody>,
+) -> ApiResult {
+    let existing = s
+        .0
+        .tasks
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+    if existing.status == "running" || existing.status == "queued" {
+        return Err(bad("任务正在运行，请先停止任务"));
+    }
+    validate_start_time(&b.time_start)?;
+    let selection = b
+        .selection()
+        .ok_or_else(|| bad("请先查询活动并选择票档、购票人和收货地址"))?;
+    let uid = b
+        .account_uid
+        .clone()
+        .ok_or_else(|| bad("请选择抢票账号"))?;
+    let account = s
+        .0
+        .cookies
+        .find_by_uid(&uid)
+        .ok_or_else(|| bad(format!("账号不存在：{uid}")))?;
+    let project_id = b.project_id.ok_or_else(|| bad("请先查询活动"))?;
+    let ctx = s
+        .0
+        .contexts
+        .lock()
+        .unwrap()
+        .get(&(uid.clone(), project_id))
+        .cloned()
+        .ok_or_else(|| bad("请先查询活动"))?;
+    let cfg = bili_project::build_ticket_config(&ctx, &selection, &account.cookies).map_err(bad)?;
+    let ticket = ctx
+        .ticket_options
+        .get(selection.ticket_index)
+        .cloned()
+        .unwrap_or(Value::Null);
+    let dir = s.0.cfg.data_dir.join("configs");
+    std::fs::create_dir_all(&dir).map_err(upstream)?;
+    let base = bili_project::config_file_name(&cfg);
+    let name = if base == existing.name {
+        std::fs::write(dir.join(&base), serde_json::to_string_pretty(&cfg).unwrap())
+            .map_err(upstream)?;
+        base
+    } else {
+        let new_name = unique_config_file_name(&dir, &base);
+        std::fs::write(
+            dir.join(&new_name),
+            serde_json::to_string_pretty(&cfg).unwrap(),
+        )
+        .map_err(upstream)?;
+        let old_shared = s
+            .0
+            .tasks
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(tid, t)| *tid != id && t.name == existing.name);
+        if !old_shared && safe_name(&existing.name).is_ok() {
+            let _ = std::fs::remove_file(dir.join(&existing.name));
+        }
+        new_name
+    };
+    let params = resolve_run_params(&s, &b);
+    let updated = {
+        let mut tasks = s.0.tasks.lock().unwrap();
+        let t = tasks
+            .get_mut(&id)
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+        t.name = name;
+        t.account_uid = uid;
+        t.account_name = account.name;
+        t.project_input = if b.project_input.trim().is_empty() {
+            ctx.project_url.clone()
+        } else {
+            b.project_input.trim().to_string()
+        };
+        t.date = b.date;
+        t.project_id = ctx.project_id;
+        t.project_url = ctx.project_url;
+        t.project_name = ctx.project_name;
+        t.ticket_display = ticket["display"].as_str().unwrap_or("").to_string();
+        t.sale_start = cfg["sale_start"].as_str().unwrap_or("").to_string();
+        t.ticket_index = selection.ticket_index;
+        t.buyer_indices = selection.buyer_indices;
+        t.address_index = selection.address_index;
+        t.buyer = selection.buyer.trim().to_string();
+        t.tel = selection.tel.trim().to_string();
+        t.time_start = params.time_start.clone();
+        t.interval_ms = params.interval_ms;
+        t.retry_limit = params.retry_limit;
+        t.max_rounds = params.max_rounds;
+        t.notify = params.notify;
+        t.prearm = params.prearm;
+        t.status = "idle".into();
+        t.result = None;
+        t.running = None;
+        t.updated_at = now_ms();
+        t.clone()
+    };
+    persist_tasks(&s).map_err(upstream)?;
+    Ok(Json(task_card(&updated)))
+}
+
+/// Starts an existing saved task again with its stored config and parameters.
+async fn start_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult {
+    let existing = s
+        .0
+        .tasks
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+    if existing.status == "running" || existing.status == "queued" {
+        return Err(bad("任务正在运行"));
+    }
+    let cfg = load_config(&s, &existing.name)?;
+    validate_start_time(&existing.time_start)?;
+    let task_proxies = effective_task_proxies(&s)?;
+    let params = RunParams {
+        time_start: existing.time_start.clone(),
+        interval_ms: existing.interval_ms.max(1),
+        retry_limit: existing.retry_limit.max(1),
+        max_rounds: existing.max_rounds,
+        notify: existing.notify,
+        prearm: existing.prearm,
+    };
+    let status = initial_task_status(&s);
+    let running = Arc::new(AtomicBool::new(true));
+    let updated = {
+        let mut tasks = s.0.tasks.lock().unwrap();
+        let t = tasks
+            .get_mut(&id)
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+        t.status = status.into();
+        t.result = None;
+        t.running = Some(running.clone());
+        t.updated_at = now_ms();
+        t.clone()
+    };
+    persist_tasks(&s).map_err(upstream)?;
+    let settings = TaskSettings::load(&s);
+    spawn_task_runs(
+        &s,
+        vec![(id, updated.name.clone(), cfg, running)],
+        &params,
+        &settings,
+        &task_proxies,
+    );
+    Ok(Json(task_card(&updated)))
+}
+
+/// Stops a task and removes its persisted card and generated config file.
+async fn delete_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult {
+    let removed = s
+        .0
+        .tasks
+        .lock()
+        .unwrap()
+        .remove(&id)
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+    if let Some(running) = &removed.running {
+        running.store(false, Ordering::SeqCst);
+    }
+    let still_used = s
+        .0
+        .tasks
+        .lock()
+        .unwrap()
+        .values()
+        .any(|t| t.name == removed.name);
+    if !still_used && safe_name(&removed.name).is_ok() {
+        let _ = std::fs::remove_file(s.0.cfg.data_dir.join("configs").join(&removed.name));
+    }
+    persist_tasks(&s).map_err(upstream)?;
+    Ok(Json(json!({"removed": id})))
+}
+
+/// Returns the full saved config (including cookies) for explicit browser export.
+async fn task_config(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult {
+    let name = s
+        .0
+        .tasks
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|t| t.name.clone())
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+    Ok(Json(load_config(&s, &name)?))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_task(
     s: AppState,
     id: u64,
@@ -532,14 +1325,30 @@ fn run_task(
     opts: BuyOptions,
     running: Arc<AtomicBool>,
     notify: bool,
+    settings: TaskSettings,
+    proxies: Vec<String>,
 ) {
     s.emit(
         Some(id),
         json!({"kind": "log", "message": format!("开始任务：{name}")}),
     );
-    let client = BiliClient::new(s.0.cfg.endpoints.clone());
+    let client = match build_task_client(&s, &settings, &proxies) {
+        Ok(client) => client,
+        Err(e) => {
+            if let Some(t) = s.0.tasks.lock().unwrap().get_mut(&id) {
+                t.status = "failed".into();
+                t.result = Some(json!({"message": e}));
+            }
+            let _ = persist_tasks(&s);
+            s.emit(
+                Some(id),
+                json!({"kind": "task_end", "status": "failed", "message": format!("任务结束：failed")}),
+            );
+            return;
+        }
+    };
     let mut time = s.0.time.lock().unwrap().clone();
-    if !time.ntp_servers.is_empty() {
+    if !settings.use_local_time && !time.ntp_servers.is_empty() {
         time.sync_time(Some(&client));
         s.emit(Some(id), json!({"kind": "log", "message": format!("时间同步：{} offset={:.3}s", time.time_source, time.timeoffset)}));
     }
@@ -587,6 +1396,7 @@ fn run_task(
         t.status = status.into();
         t.result = Some(summary.clone());
     }
+    let _ = persist_tasks(&s);
     s.emit(Some(id), json!({"kind": "task_end", "status": status, "result": summary, "message": format!("任务结束：{status}")}));
     if notify && status == "success" {
         let m =
@@ -603,10 +1413,9 @@ fn run_task(
 
 async fn list_tasks(State(s): State<AppState>) -> ApiResult {
     let t = s.0.tasks.lock().unwrap();
-    Ok(Json(json!(t
-        .values()
-        .map(|t| json!({"id": t.id, "name": t.name, "status": t.status, "result": t.result}))
-        .collect::<Vec<_>>())))
+    Ok(Json(Value::Array(
+        t.values().map(task_card).collect(),
+    )))
 }
 
 async fn stop_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult {
@@ -614,7 +1423,9 @@ async fn stop_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult 
     let t = t
         .get(&id)
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
-    t.running.store(false, Ordering::SeqCst);
+    if let Some(running) = &t.running {
+        running.store(false, Ordering::SeqCst);
+    }
     Ok(Json(json!({"id": id, "stopping": true})))
 }
 
@@ -689,7 +1500,7 @@ async fn log_stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
-// ---------------- settings tab (notify + misc) ----------------
+// ---------------- settings tab (notify + proxy + buy runtime) ----------------
 /// Settings keys are the `NotifierConfig` db keys (camelCase, same as the Python app).
 fn setting_keys() -> Vec<String> {
     serde_json::to_value(NotifierConfig::default())
@@ -699,6 +1510,201 @@ fn setting_keys() -> Vec<String> {
         .keys()
         .cloned()
         .collect()
+}
+
+/// Additional persisted runtime/proxy settings (camelCase db keys mirrored
+/// from the Python app's `ConfigDB` / `BuyConfig`).
+const MISC_DEFAULTS: &[(&str, &str)] = &[
+    ("https_proxy", ""),
+    ("proxyApiUrl", ""),
+    ("proxyApiProtocol", "auto"),
+    ("proxyAssignmentStrategy", "balanced"),
+    ("proxyIncludeDirect", "true"),
+    ("queueConcurrencyLimit", "0"),
+    ("h2ConnectionsPerSourceIp", "3"),
+    ("createRequestProxyStrategy", "standard"),
+    ("proxyMaxConsecutiveFailures", "10"),
+    ("proxyCooldownSeconds", "60"),
+    ("proxyBackoffMaxSeconds", "240"),
+    ("refreshIntervalMinCount", "10"),
+    ("refreshIntervalMaxCount", "30"),
+    ("requestInterval", "1000"),
+    ("createRetryLimit", "20"),
+    ("createRequestBatchSize", "1"),
+    ("rateLimitDelayMs", "300"),
+    ("buyPageCheckBeforeSeconds", "5"),
+    ("buyPageTimeoutSeconds", "60"),
+    ("showQrcode", "true"),
+    ("autoOpenPaymentUrl", "false"),
+    ("useLocalToken", "false"),
+    ("waitForBuyButton", "false"),
+    ("buyPageUrl", ""),
+    ("logLevel", "standard"),
+    ("useLocalTime", "false"),
+    ("startDelayMs", "0"),
+];
+
+/// Parses one misc default literal into its JSON value.
+fn misc_default_value(raw: &str) -> Value {
+    match raw {
+        "true" => json!(true),
+        "false" => json!(false),
+        _ => match raw.parse::<i64>() {
+            Ok(n) => json!(n),
+            Err(_) => json!(raw),
+        },
+    }
+}
+
+/// Returns whether a key belongs to the notifier settings.
+fn is_notify_key(key: &str) -> bool {
+    setting_keys().iter().any(|k| k == key)
+}
+
+/// Returns whether a key belongs to the misc/proxy runtime settings.
+fn is_misc_key(key: &str) -> bool {
+    MISC_DEFAULTS.iter().any(|(k, _)| *k == key)
+}
+
+/// Splits a multiline/comma-separated proxy input into trimmed entries.
+fn split_proxy_lines(text: &str) -> Vec<String> {
+    text.split(|c| c == '\n' || c == '\r' || c == ',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Normalizes proxy text to the comma-separated persisted form.
+fn normalize_proxy_text(text: &str) -> String {
+    split_proxy_lines(text).join(",")
+}
+
+/// Normalizes the UI protocol choice (`auto` / `http` / `socks5`).
+fn normalize_protocol_choice(value: &str) -> String {
+    match value.trim().to_lowercase().as_str() {
+        "http" => "http".to_string(),
+        "socks" | "socks5" => "socks5".to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+/// Validates and normalizes one misc setting value before persistence.
+fn validate_misc_setting(key: &str, value: &Value) -> Result<Value, ApiError> {
+    let string_value = || -> Result<String, ApiError> {
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| bad(format!("设置格式错误：{key} 需要字符串")))
+    };
+    let bool_value = || -> Result<bool, ApiError> {
+        value
+            .as_bool()
+            .ok_or_else(|| bad(format!("设置格式错误：{key} 需要布尔值")))
+    };
+    let int_value = || -> Result<i64, ApiError> {
+        value
+            .as_i64()
+            .ok_or_else(|| bad(format!("设置格式错误：{key} 需要整数")))
+    };
+    match key {
+        "https_proxy" => Ok(json!(normalize_proxy_text(&string_value()?))),
+        "proxyApiUrl" => Ok(json!(string_value()?.trim())),
+        "proxyApiProtocol" => Ok(json!(normalize_protocol_choice(&string_value()?))),
+        "proxyAssignmentStrategy" => {
+            let lowered = string_value()?.trim().to_lowercase();
+            let normalized = if matches!(lowered.as_str(), "balanced" | "queue" | "local_fanout") {
+                lowered
+            } else {
+                "balanced".to_string()
+            };
+            Ok(json!(normalized))
+        }
+        "createRequestProxyStrategy" => {
+            let lowered = string_value()?.trim().to_lowercase();
+            let normalized = if matches!(lowered.as_str(), "standard" | "local_fanout") {
+                lowered
+            } else {
+                "standard".to_string()
+            };
+            Ok(json!(normalized))
+        }
+        "buyPageUrl" => Ok(json!(string_value()?.trim())),
+        "logLevel" => {
+            let lowered = string_value()?.trim().to_lowercase();
+            let normalized = if matches!(lowered.as_str(), "simple" | "standard" | "debug") {
+                lowered
+            } else {
+                "standard".to_string()
+            };
+            Ok(json!(normalized))
+        }
+        "proxyIncludeDirect" | "showQrcode" | "autoOpenPaymentUrl" | "useLocalToken"
+        | "waitForBuyButton" | "useLocalTime" => Ok(json!(bool_value()?)),
+        "queueConcurrencyLimit" | "rateLimitDelayMs" | "buyPageCheckBeforeSeconds"
+        | "startDelayMs" => Ok(json!(int_value()?.max(0))),
+        "refreshIntervalMinCount" | "refreshIntervalMaxCount" => Ok(json!(int_value()?.max(0))),
+        "h2ConnectionsPerSourceIp" | "proxyMaxConsecutiveFailures" | "proxyCooldownSeconds"
+        | "proxyBackoffMaxSeconds" | "requestInterval" | "createRetryLimit"
+        | "createRequestBatchSize" | "buyPageTimeoutSeconds" => Ok(json!(int_value()?.max(1))),
+        _ => Err(bad(format!("未知设置项：{key}"))),
+    }
+}
+
+/// Reads a stored string setting, falling back to `MISC_DEFAULTS`.
+fn misc_string(s: &AppState, key: &str) -> String {
+    s.0.settings
+        .get(key)
+        .and_then(|v| v.as_str().map(str::to_string))
+        .or_else(|| {
+            MISC_DEFAULTS
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// Reads a stored integer setting, falling back to `MISC_DEFAULTS`.
+fn misc_i64(s: &AppState, key: &str) -> i64 {
+    s.0.settings
+        .get(key)
+        .and_then(|v| v.as_i64())
+        .or_else(|| {
+            MISC_DEFAULTS
+                .iter()
+                .find(|(k, _)| *k == key)
+                .and_then(|(_, v)| v.parse::<i64>().ok())
+        })
+        .unwrap_or_default()
+}
+
+/// Reads a stored boolean setting, falling back to `MISC_DEFAULTS`.
+fn misc_bool(s: &AppState, key: &str) -> bool {
+    s.0.settings
+        .get(key)
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            MISC_DEFAULTS
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| *v == "true")
+        })
+        .unwrap_or(false)
+}
+
+/// Builds the full persisted settings document (notify defaults + misc keys).
+fn current_settings(s: &AppState) -> Value {
+    let mut v = serde_json::to_value(notifier_config(s)).unwrap();
+    for (k, raw) in MISC_DEFAULTS {
+        let val = if let Some(stored) = s.0.settings.get(k) {
+            stored
+        } else {
+            misc_default_value(raw)
+        };
+        v[*k] = val;
+    }
+    v
 }
 
 fn notifier_config(s: &AppState) -> NotifierConfig {
@@ -712,24 +1718,163 @@ fn notifier_config(s: &AppState) -> NotifierConfig {
 }
 
 async fn get_settings(State(s): State<AppState>) -> ApiResult {
-    Ok(Json(serde_json::to_value(notifier_config(&s)).unwrap()))
+    Ok(Json(current_settings(&s)))
 }
 
 async fn put_settings(State(s): State<AppState>, Json(b): Json<Value>) -> ApiResult {
-    let mut merged = serde_json::to_value(notifier_config(&s)).unwrap();
-    for (k, v) in b.as_object().ok_or_else(|| bad("需要 JSON 对象"))? {
-        if !setting_keys().contains(k) {
+    let incoming = b.as_object().ok_or_else(|| bad("需要 JSON 对象"))?;
+    let mut merged_notify = serde_json::to_value(notifier_config(&s)).unwrap();
+    let mut misc_updates: Vec<(String, Value)> = Vec::new();
+    for (k, v) in incoming {
+        if is_notify_key(k) {
+            merged_notify[k] = v.clone();
+        } else if is_misc_key(k) {
+            misc_updates.push((k.clone(), validate_misc_setting(k, v)?));
+        } else {
             return Err(bad(format!("未知设置项：{k}")));
         }
-        merged[k] = v.clone();
     }
     let parsed: NotifierConfig =
-        serde_json::from_value(merged).map_err(|e| bad(format!("设置格式错误：{e}")))?;
-    let v = serde_json::to_value(&parsed).unwrap();
+        serde_json::from_value(merged_notify).map_err(|e| bad(format!("设置格式错误：{e}")))?;
+    let notify_value = serde_json::to_value(&parsed).unwrap();
     for k in setting_keys() {
-        s.0.settings.insert(&k, v[&k].clone()).map_err(upstream)?;
+        s.0.settings.insert(&k, notify_value[&k].clone()).map_err(upstream)?;
     }
-    Ok(Json(v))
+    for (k, v) in misc_updates {
+        s.0.settings.insert(&k, v).map_err(upstream)?;
+    }
+    Ok(Json(current_settings(&s)))
+}
+
+/// Parses an optional JSON request body, treating an empty body as null.
+fn parse_optional_json_body(body: &[u8]) -> Result<Value, ApiError> {
+    if body.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(body).map_err(|e| bad(format!("请求体格式错误：{e}")))
+}
+
+/// Extracts proxy input from a JSON request body, supporting strings and arrays.
+fn proxy_input_from_body(b: &Value, fallback: &str) -> String {
+    for key in ["proxies", "proxy", "proxy_string", "proxyString"] {
+        if let Some(v) = b.get(key) {
+            if let Some(text) = v.as_str() {
+                if !text.trim().is_empty() {
+                    return normalize_proxy_text(text);
+                }
+            } else if let Some(items) = v.as_array() {
+                let joined = items
+                    .iter()
+                    .filter_map(|x| x.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                if !joined.trim().is_empty() {
+                    return normalize_proxy_text(&joined);
+                }
+            }
+        }
+    }
+    normalize_proxy_text(fallback)
+}
+
+async fn proxy_test(State(s): State<AppState>, body: axum::body::Bytes) -> ApiResult {
+    let b = parse_optional_json_body(&body)?;
+    blocking(move || {
+        let stored_proxy = misc_string(&s, "https_proxy");
+        let mut proxy_string = proxy_input_from_body(&b, &stored_proxy);
+        if proxy_string.trim().is_empty() {
+            proxy_string = "none".to_string();
+        }
+        let timeout = match b.get("timeout") {
+            None | Some(Value::Null) => 10,
+            Some(v) => v
+                .as_i64()
+                .or_else(|| v.as_u64().and_then(|n| i64::try_from(n).ok()))
+                .ok_or_else(|| bad("设置格式错误：timeout 需要整数"))?
+                .clamp(5, 60),
+        } as u64;
+        let api_base = s.0.cfg.endpoints.api.trim_end_matches('/').to_string();
+        let nav_url = format!("{api_base}/x/web-interface/nav");
+        let resolve_ip_info = api_base == "https://api.bilibili.com";
+        let tester = ProxyTester::with_options(timeout, nav_url, resolve_ip_info);
+        let results = tester.test_proxy_list(&proxy_string, 5);
+        let output = ProxyTester::format_test_results(&results);
+        Ok(Json(json!({
+            "results": results,
+            "output": output,
+            "result": output,
+            "text": output,
+        })))
+    })
+    .await
+}
+
+async fn proxy_fetch(State(s): State<AppState>, body: axum::body::Bytes) -> ApiResult {
+    let b = parse_optional_json_body(&body)?;
+    blocking(move || {
+        let api_url = b
+            .get("api_url")
+            .or_else(|| b.get("apiUrl"))
+            .or_else(|| b.get("proxy_api_url"))
+            .or_else(|| b.get("proxyApiUrl"))
+            .or_else(|| b.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| misc_string(&s, "proxyApiUrl"));
+        let api_url = api_url.trim().to_string();
+        if api_url.is_empty() {
+            return Err(bad("代理 API 地址不能为空"));
+        }
+        let protocol_choice = b
+            .get("protocol")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| misc_string(&s, "proxyApiProtocol"));
+        let protocol = normalize_protocol_choice(&protocol_choice);
+        let mut count = b
+            .get("count")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        if count <= 0 {
+            count = misc_i64(&s, "queueConcurrencyLimit");
+        }
+        if count <= 0 {
+            let current = split_proxy_lines(&misc_string(&s, "https_proxy"));
+            count = current.len().max(1) as i64;
+        }
+        s.0.settings
+            .insert("proxyApiUrl", json!(api_url))
+            .map_err(upstream)?;
+        s.0.settings
+            .insert("proxyApiProtocol", json!(protocol))
+            .map_err(upstream)?;
+        let result = fetch_proxy_api(&api_url, count, &protocol, None)
+            .map_err(|e| upstream(e.0))?;
+        if result.proxies.is_empty() {
+            return Err(upstream("代理 API 返回成功，但没有解析到代理 IP 和端口"));
+        }
+        let proxy_string = result.proxies.join(",");
+        let proxies_text = result.proxies.join("\n");
+        let masked = mask_proxy_api_url(&api_url);
+        s.0.settings
+            .insert("https_proxy", json!(proxy_string))
+            .map_err(upstream)?;
+        let message = format!(
+            "✅ 已获取 {} 个代理\nAPI: {}",
+            result.proxies.len(),
+            masked
+        );
+        Ok(Json(json!({
+            "proxies": result.proxies,
+            "count": result.proxies.len(),
+            "proxy_string": proxy_string,
+            "text": proxies_text,
+            "masked_api_url": masked,
+            "message": message,
+            "result": message,
+        })))
+    })
+    .await
 }
 
 async fn notify_test(State(s): State<AppState>) -> ApiResult {
