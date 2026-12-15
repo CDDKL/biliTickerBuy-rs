@@ -1,43 +1,25 @@
-config
-.gitignore
-venv
-.venv
-.idea
-dist
-log/*
-log/log.txt
-build
-*.pyc
+# Local runtime data and scratch files
+/config.json
+/cookies.json
+/cookies.json.bak
+/tasks.json
+/configs/
+/btb_logs/
+/btb_runs/
+/local_overrides/
+/dev
+/temp/
+/tmp/
 *.log
-*.json
-!assets/fail_messages.json
-tmp/*
-tmp
-__pycache__/
-*.py[cod]
-*$py.class
-geetest/dataset
-geetest/debug
-test.py
-main.build
-main.dist
 .DS_Store
-bilitickerbuy.egg-info
-btb_runs
-confirmOrder.*.js
-dev
-local_overrides/
-test.py
-!app_cmd/config
+
 # Rust
 /target
 .cargo/
 
-# JS workspace (pnpm + vite-plus); `*.json` above is for legacy runtime data
+# JS workspace
 node_modules
-!package.json
-!tsconfig*.json
+dist
+build
 test-results
 playwright-report
-
-temp/

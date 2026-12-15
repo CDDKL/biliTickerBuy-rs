@@ -3,17 +3,18 @@
 FROM node:24-bookworm-slim AS webui
 WORKDIR /src
 RUN corepack enable && corepack prepare pnpm@12.11.2 --activate
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.json vite.config.ts ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts ./
 COPY apps/webui/package.json apps/webui/package.json
 RUN pnpm install --frozen-lockfile
 COPY apps/webui apps/webui
-RUN pnpm exec vp run webui#build
+RUN pnpm run build
 
 FROM rust:1-bookworm AS backend
 WORKDIR /src
 COPY Cargo.toml Cargo.lock LICENSE ./
-COPY crates crates
-RUN cargo build --release --locked -p btb-server -p btb-cli
+COPY packages packages
+COPY apps/server apps/server
+RUN cargo build --release --locked -p btb-server
 
 FROM debian:bookworm-slim
 RUN apt-get update && \
@@ -22,7 +23,6 @@ RUN apt-get update && \
 
 WORKDIR /app
 COPY --from=backend /src/target/release/btb-server /app/btb-server
-COPY --from=backend /src/target/release/btb /app/btb
 COPY --from=webui /src/apps/webui/dist /app/web
 COPY LICENSE README.md ./
 

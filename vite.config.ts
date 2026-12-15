@@ -2,13 +2,15 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   fmt: {
-    // Only the JS workspace is formatted; the Rust crates and legacy Python app keep their own style.
+    // Only the JS workspace is formatted; the Rust crates keep their own style.
     ignorePatterns: [
       ".github/**",
       "assets/**",
-      "crates/**",
+      "packages/**",
+      "apps/server/**",
       "demos/**",
       "docs/**",
+      "scripts/**",
       "target/**",
       "*.md",
       "*.yml",
@@ -16,7 +18,14 @@ export default defineConfig({
     ],
   },
   lint: {
-    ignorePatterns: ["crates/**", "target/**", "demos/**", "assets/**", "cptoken/**"],
+    ignorePatterns: [
+      "packages/**",
+      "apps/server/**",
+      "target/**",
+      "demos/**",
+      "assets/**",
+      "scripts/**",
+    ],
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     options: { typeAware: true, typeCheck: true },

@@ -8,10 +8,10 @@ This repo was set up as a **personal / push-owned** project. The short continue 
 
 biliTickerBuy-rs — a Rust rewrite of the upstream [biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) with a bundled Vue 3 Web UI.
 
-- Rust workspace under `crates/` (`btb-server` serves the API and static Web UI; `btb-cli` is the launcher binary).
+- Monorepo layout: runnable targets under `apps/` (`apps/server` → `btb-server` API + static Web UI; `apps/webui` → Vue 3 SPA), reusable core library under `packages/bili-core` (network, auth, ticket lookup, purchase engine, notify, update), test helper under `packages/bili-testkit`.
 - Vue 3 + Nuxt UI v4 + Tailwind CSS v4 frontend under `apps/webui/`, built with vite-plus (`vp`).
 - Docs: [`docs/architecture.md`](docs/architecture.md) (system overview, modules, data flow), [`docs/rust-rewrite.md`](docs/rust-rewrite.md), [`docs/installation.md`](docs/installation.md), [`docs/docker-deployment.md`](docs/docker-deployment.md).
-- Legacy Python tree (`interface/`, `task/`, `util/`, ...) is kept only for upstream history and is not part of the current build or CI.
+- The historical Python implementation is not kept in this working tree; inspect it through the `upstream` remote or Git history when needed.
 - Common commands live in [`.agents/common-scripts.md`](.agents/common-scripts.md); update the matching docs when architecture or packaging changes.
 
 ## Indexed rules
@@ -41,7 +41,7 @@ Follow the indexed rule [.agents/rules/git-checkout-layout.md](.agents/rules/git
 
 Project skill: `.agents/skills/continue/SKILL.md` (personal short variant, chosen at repo setup).
 
-Phases: **Develop and push → Merge**. Creating the feature worktree is part of Develop and push — begin implementation in the same invocation. **No PRs** — Merge squash-merges the feature branch into the default branch with git and pushes. If the repo has frontend, verifies deploy via `agents/scripts/check-shipping` (created on first Merge, reused after); then **always** cleans the development branch (remote, local, worktree, workspace). Prefer this file over any global continue skill.
+Phases: **Develop and push → Merge**. Creating the feature worktree is part of Develop and push — begin implementation in the same invocation. **No PRs** — Merge squash-merges the feature branch into the default branch with git and pushes. If the repo has frontend, verifies deploy via `scripts/check-shipping.sh` (`pnpm run shipping:check`) (created on first Merge, reused after); then **always** cleans the development branch (remote, local, worktree, workspace). Prefer this file over any global continue skill.
 
 ## Common scripts catalog
 

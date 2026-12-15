@@ -25,7 +25,9 @@
 
 ## ✨ 项目简介
 
-- **Rust 后端**：Cargo workspace（`crates/`）包含活动/票档查询、扫码登录与多账号管理、准备/下单循环、限速与退避、推送通知、代理池、校时、更新检查与本地自动更新（Web UI 点击“立即更新”即可下载并替换本地旧版本，保留所有配置并自动重启）等模块。
+- **Monorepo 结构**：`apps/` 放置可运行入口（`apps/server` 本地 API 服务、`apps/webui` 前端），`packages/bili-core` 整合全部可复用核心逻辑，`packages/bili-testkit` 提供测试辅助。
+- **可扩展核心库**：`bili-core` 统一封装网络层、扫码登录与多账号管理、活动/票档查询与配置生成、抢票引擎与运行时、推送通知、代理池、校时、更新检查与本地自动更新；其他前端、机器人或自动化工具只需依赖 `bili-core` 一个 crate 即可复用全部能力（`bili_core::prelude` 提供常用类型快捷导入）。
+- **Rust 后端**：`apps/server` 基于 `bili-core` 提供本地 API 与任务管理，支持准备/下单循环、限速与退避、代理分配、推送通知、校时、更新检查与本地自动更新（Web UI 点击“立即更新”即可下载并替换本地旧版本，保留所有配置并自动重启）。
 - **内置 Web UI**：`apps/webui` 使用 Vue 3 + TypeScript + Nuxt UI（vite-plus 驱动），由 `btb-server` 在本地托管并代理 `/api`。
 - **独立发布**：从 `v0.1.0` 开始由本仓库独立构建和发布 Windows、Linux、macOS 预编译包及 Docker 镜像。
 - **历史与上游**：本项目基于上游 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造，保留完整的提交历史和原作者贡献。仓库保留 `upstream` 远程用于发现并同步上游的新功能与修复（默认禁止向 `upstream` 推送）。
@@ -56,7 +58,7 @@ start.bat
 btb-server.exe
 ```
 
-启动后打开 <http://127.0.0.1:7860> 使用 Web UI。压缩包内同时包含 `web/` 静态资源和 `btb` 命令行工具（`btb --version`、`btb errcode <code>...`）。
+启动后打开 <http://127.0.0.1:7860> 使用 Web UI。
 
 常用环境变量：
 
@@ -75,11 +77,11 @@ btb-server.exe
 
 ```bash
 # 安装前端依赖并构建 Web UI
-vp install
-vp run webui#build
+pnpm install --frozen-lockfile
+pnpm run build
 
 # 构建 Rust 二进制
-cargo build --release --locked -p btb-server -p btb-cli
+pnpm run build:server
 
 # 启动（服务会自动查找 apps/webui/dist，也可显式设置 BTB_WEB_DIST）
 ./target/release/btb-server
@@ -88,17 +90,18 @@ cargo build --release --locked -p btb-server -p btb-cli
 本地开发：
 
 ```bash
-vp run webui#dev     # Vite 开发服务器，/api 代理到 127.0.0.1:7860
-cargo run -p btb-server
+pnpm run dev          # Vite 开发服务器，/api 代理到 127.0.0.1:7860
+pnpm run dev:server   # 本地 API + Web UI
 ```
 
-测试与检查：
+测试与检查（全部开发命令统一由根目录 `package.json` 的 `scripts` 管理）：
 
 ```bash
-cargo test --workspace
-vp check
-vp run -r test
-vp run webui#e2e     # 使用本机稳定版 Google Chrome，对 mock 服务运行浏览器端到端测试
+pnpm run test:rust
+pnpm run check
+pnpm run test
+pnpm run e2e     # 使用本机稳定版 Google Chrome，对 mock 服务运行浏览器端到端测试
+pnpm run ready   # 完整检查、测试与构建
 ```
 
 ## 📚 文档

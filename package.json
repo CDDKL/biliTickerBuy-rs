@@ -4,9 +4,24 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "ready": "vp check && vp run -r test && vp run -r build",
+    "install:js": "vp install --frozen-lockfile",
     "dev": "vp run webui#dev",
-    "e2e": "vp run webui#e2e"
+    "dev:server": "cargo run -p btb-server",
+    "build": "vp run webui#build",
+    "build:server": "cargo build --release --locked -p btb-server",
+    "build:all": "vp run webui#build && cargo build --release --locked -p btb-server",
+    "preview": "vp run webui#preview",
+    "check": "vp check",
+    "fmt": "vp fmt",
+    "lint": "vp lint",
+    "test": "vp run -r test",
+    "test:rust": "cargo test --workspace --locked",
+    "test:all": "vp run -r test && cargo test --workspace --locked",
+    "e2e": "vp run webui#e2e",
+    "package:macos": "bash scripts/package-macos-app.sh",
+    "package:macos:build": "bash scripts/package-macos-app.sh --build",
+    "shipping:check": "bash scripts/check-shipping.sh",
+    "ready": "vp check && vp run -r test && vp run webui#build && cargo test --workspace --locked && cargo build --release --locked -p btb-server"
   },
   "devDependencies": {
     "vite-plus": "catalog:"

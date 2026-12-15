@@ -7,7 +7,7 @@
 - GitHub Packages：`https://github.com/CDDKL/biliTickerBuy-rs/pkgs/container/bilitickerbuy-rs`
 - GHCR 镜像名：`ghcr.io/cddkl/bilitickerbuy-rs`
 
-镜像内置 `btb-server`、`btb` 与构建好的 Web UI 静态资源，默认监听 `0.0.0.0:7860`，数据目录为 `/data`。
+镜像内置 `btb-server` 与构建好的 Web UI 静态资源，默认监听 `0.0.0.0:7860`，数据目录为 `/data`。
 
 ## 前置要求
 

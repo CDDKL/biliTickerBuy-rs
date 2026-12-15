@@ -1,0 +1,34 @@
+[package]
+name = "bili-core"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "All reusable core logic for Bilibili ticket purchasing: network, auth, ticket lookup, purchase engine, notifications and updates"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+base64 = "0.22"
+fastrand = "2"
+governor = "0.10"
+ureq = { version = "2", features = ["json"] }
+url = "2"
+percent-encoding = "2"
+h2 = "0.4"
+http = "1"
+bytes = "1"
+ring = "0.17"
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync"] }
+serde_yaml_ng = "0.10"
+regex = "1"
+httpdate = "1"
+rsntp = { version = "4", default-features = false }
+pep440_rs = "0.7"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+bili-testkit.workspace = true

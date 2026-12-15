@@ -1,10 +1,6 @@
 .git
 .github
 .cargo
-.venv
-venv
-__pycache__/
-*.pyc
 *.log
 *.tmp
 .DS_Store
@@ -16,12 +12,13 @@ target
 dist
 build
 tmp/
+temp/
 btb_logs/
 btb_runs/
-bilitickerbuy.egg-info/
+local_overrides/
 config.json
 cookies.json
 cookies.json.bak
+tasks.json
 configs/
-tests/
 docker-compose.yml

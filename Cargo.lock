@@ -107,103 +107,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
-name = "bili-auth"
-version = "0.3.0"
-dependencies = [
- "bili-core",
- "bili-http",
- "bili-testkit",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bili-config"
-version = "0.3.0"
-dependencies = [
- "bili-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "bili-core"
 version = "0.3.0"
 dependencies = [
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "bili-http"
-version = "0.3.0"
-dependencies = [
- "bili-proxy",
+ "base64",
  "bili-testkit",
  "bytes",
+ "fastrand",
+ "flate2",
+ "governor",
  "h2",
  "http",
+ "httpdate",
+ "pep440_rs",
  "percent-encoding",
+ "regex",
  "ring",
+ "rsntp",
+ "serde",
  "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "tar",
  "thiserror",
  "tokio",
  "ureq",
  "url",
-]
-
-[[package]]
-name = "bili-notify"
-version = "0.3.0"
-dependencies = [
- "base64",
- "bili-http",
- "bili-testkit",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bili-project"
-version = "0.3.0"
-dependencies = [
- "bili-auth",
- "bili-http",
- "bili-purchase",
- "bili-testkit",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "bili-proxy"
-version = "0.3.0"
-dependencies = [
- "bili-core",
- "percent-encoding",
- "regex",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "bili-purchase"
-version = "0.3.0"
-dependencies = [
- "base64",
- "bili-auth",
- "bili-core",
- "bili-http",
- "bili-testkit",
- "bili-time",
- "fastrand",
- "governor",
- "serde",
- "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -213,32 +143,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "wiremock",
-]
-
-[[package]]
-name = "bili-time"
-version = "0.3.0"
-dependencies = [
- "bili-http",
- "bili-testkit",
- "httpdate",
- "rsntp",
-]
-
-[[package]]
-name = "bili-update"
-version = "0.3.0"
-dependencies = [
- "bili-http",
- "bili-testkit",
- "flate2",
- "pep440_rs",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "ureq",
- "zip",
 ]
 
 [[package]]
@@ -257,32 +161,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "btb-cli"
-version = "0.3.0"
-dependencies = [
- "bili-auth",
- "bili-config",
- "bili-core",
- "bili-notify",
- "bili-proxy",
- "bili-purchase",
-]
-
-[[package]]
 name = "btb-server"
 version = "0.3.0"
 dependencies = [
  "axum",
- "bili-auth",
  "bili-core",
- "bili-http",
- "bili-notify",
- "bili-project",
- "bili-proxy",
- "bili-purchase",
  "bili-testkit",
- "bili-time",
- "bili-update",
  "flate2",
  "http-body-util",
  "serde",

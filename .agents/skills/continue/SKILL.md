@@ -88,7 +88,7 @@ Note the new default-branch HEAD for the deploy check.
 This repo has frontend (`apps/webui`, `docs/visual-design-plan.md`). Run the repo-specific check script after pushing to the default branch. It exits `0` only when the `CI` and `Container Image` workflows for the pushed commit succeeded and the published container image manifest is reachable.
 
 ```bash
-bash "$MAIN_ROOT/agents/scripts/check-shipping.sh"
+(cd "$MAIN_ROOT" && pnpm run shipping:check)
 ```
 
 Do **not** clean the development branch until the shipping check exits `0`. If it fails, report the failure and stop; leave local cleanup for a retry after deploy is fixed.

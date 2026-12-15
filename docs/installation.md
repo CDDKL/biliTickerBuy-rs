@@ -19,7 +19,6 @@
 ```text
 biliTickerBuy-<version>-<platform>/
 ├── btb-server        # Web 服务与本地 API（Windows 为 btb-server.exe）
-├── btb               # 命令行工具（Windows 为 btb.exe）
 ├── web/              # 构建好的 Web UI 静态资源
 ├── start.sh          # Linux / macOS 启动脚本
 ├── start.bat         # Windows 启动脚本
@@ -82,11 +81,13 @@ xattr -dr com.apple.quarantine biliTickerBuy-v0.3.0-macos-aarch64
 在 macOS 上可以把程序打包成 `.app` 应用，双击即可启动本地服务并打开浏览器，不需要打开终端。在仓库根目录执行：
 
 ```bash
-# --build 会先构建 Web UI 与 Rust release 二进制；已有构建产物时可省略
-assets/macos/package-macos-app.sh --build
+# 构建 Web UI 与 Rust release 二进制后打包
+pnpm run package:macos:build
+# 已有构建产物时只打包
+pnpm run package:macos
 ```
 
-脚本默认把应用安装到 `/Applications/biliTickerBuy.app`（目录不可写时回退到 `~/Applications/biliTickerBuy.app`），也可以用 `--dest <路径>` 指定安装位置。
+脚本默认把应用安装到 `/Applications/biliTickerBuy.app`（目录不可写时回退到 `~/Applications/biliTickerBuy.app`），也可以用 `pnpm run package:macos -- --dest <路径>` 指定安装位置。
 
 - 运行时数据固定使用 `~/.local/share/biliTickerBuy`，已有的 `config.json`、`cookies.json`、`tasks.json`、`configs/` 会直接复用，不会被覆盖。
 - 应用本身是原生 macOS 程序：启动后在 Dock 显示应用图标，并在菜单栏显示状态图标；点击 Dock 图标或菜单栏图标中的“打开管理页面”会重新打开 Web UI。
@@ -115,7 +116,7 @@ curl -fsSL https://raw.githubusercontent.com/CDDKL/biliTickerBuy-rs/main/install
 安装完成后运行：
 
 ```bash
-btb
+btb                         # 启动 Web UI 服务
 ```
 
 然后访问 <http://127.0.0.1:7860>。
@@ -162,11 +163,11 @@ docker run -d \
 
 ```bash
 # 安装依赖并构建 Web UI
-vp install
-vp run webui#build
+pnpm install --frozen-lockfile
+pnpm run build
 
 # 构建 Rust 二进制
-cargo build --release --locked -p btb-server -p btb-cli
+pnpm run build:server
 
 # 运行（默认会自动查找 apps/webui/dist，也可以显式指定）
 ./target/release/btb-server
@@ -194,7 +195,7 @@ BTB_WEB_DIST=apps/webui/dist ./target/release/btb-server
 
 1. 服务端按当前系统和架构选择对应的 GitHub Release 安装包并下载到安装目录内的临时目录。
 2. 使用同一发布中的 `SHA256SUMS.txt` 校验安装包 SHA-256，并只解压出程序包内容。
-3. 仅替换安装目录中的程序文件（`btb-server`、`btb`、`web/`、`start.sh`/`start.bat`、`README.md`、`LICENSE`），**不会触碰** `config.json`、`cookies.json`、`cookies.json.bak`、`tasks.json`、`configs/` 或安装目录中的其他文件；即使数据目录与安装目录相同，配置也会保持不变。macOS `.app` 会在替换后自动重新进行本地签名。
+3. 仅替换安装目录中的程序文件（`btb-server`、`web/`、`start.sh`/`start.bat`、`README.md`、`LICENSE`），**不会触碰** `config.json`、`cookies.json`、`cookies.json.bak`、`tasks.json`、`configs/` 或安装目录中的其他文件；即使数据目录与安装目录相同，配置也会保持不变。macOS `.app` 会在替换后自动重新进行本地签名。
 4. 服务会自动以相同监听地址重启加载新版本，页面在检测到新版本后自动刷新。若有任务正在运行或排队，更新会被拒绝，请先停止任务。
 
 自动更新需要当前用户对安装目录具有写入权限，并能访问 GitHub；Docker 容器或源码构建（`cargo run` / 未按发布包布局运行）不支持自动更新，接口会返回提示，请使用手动更新或重新拉取镜像。

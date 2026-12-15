@@ -1,4 +1,4 @@
-// Typed client for the btb-server local API (`crates/btb-server`).
+// Typed client for the btb-server local API (`apps/server`).
 
 export interface AccountSummary {
   uid: string;

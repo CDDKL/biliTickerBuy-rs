@@ -5,45 +5,50 @@
 biliTickerBuy-rs is a Rust rewrite of the upstream
 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) project. It
 buys tickets on Bilibili 会员购 (show.bilibili.com). Version 0.3.0 is released
-from this repository as a Rust Cargo workspace under `crates/` plus a Vue 3 Web
-UI (`apps/webui`, pnpm workspace driven by vite-plus `vp`) served by a local
-Rust HTTP API (`btb-server`, axum, binds `127.0.0.1` by default). The legacy
-Python/Gradio implementation remains at the repo root as a behavior reference
-and is not part of the Rust release packages. Full commit history and upstream
-authorship are preserved; the `upstream` remote is kept fetch-only (`no_push`)
-to review and merge upstream features/fixes.
+from this repository as a monorepo:
+
+- `apps/server` (`btb-server`): local Rust HTTP API (axum, binds `127.0.0.1` by default) and static Web UI host.
+- `apps/webui`: Vue 3 + TypeScript SPA (pnpm workspace driven by vite-plus `vp`).
+- `packages/bili-core`: the single reusable core library integrating all domain logic (network, auth, ticket lookup, purchase engine, notifications, updates).
+- `packages/bili-testkit`: dev-only test helper and fake Bilibili server.
+
+Full commit history and upstream authorship are preserved; the `upstream` remote
+is kept fetch-only (`no_push`) to review and merge upstream features/fixes. The
+historical Python implementation is not kept in the working tree; inspect it
+through the `upstream` remote or Git history when needed.
 
 ```
-Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili-* crates ──▶ Bilibili
+Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili-core ──▶ Bilibili
         ▲                                   │
         └──── SSE /api/logs/stream ◀────────┘ (BuyEvent ring buffer + broadcast)
 ```
 
-## Crates
+## Workspace packages
 
-| Crate | Responsibility |
-|---|---|
-| `bili-core` | Shared error type, 会员购 error-code table and message formatting |
-| `bili-http` | Blocking HTTP client (`ureq`) with configurable base URLs (`Endpoints`), cookie header, 429/non-JSON classification; abstract H2 client with one-shot protocol/timeout recovery, local fan-out createV2 client (JA3 TLS 1.3 + `h2` transport), proxy pool rotation/health and 100001 callback |
-| `bili-time` | NTP sync (`rsntp`), bili `Date` header check, calibrated clocks (`TimeUtil`) |
-| `bili-auth` | QR login, nav user info, multi-account `CookieManager`, TinyDB-format `KvStore` (`cookies.json`/`config.json`) |
-| `bili-purchase` | ctoken generation, pre-arm, wait/page gate, prepare → createV2 loop, periodic project re-check scheduler, throttling (`governor` token bucket + backoff), payment info, multi-account planning |
-| `bili-notify` | Push channels (Bark, ServerChan, PushPlus, Ntfy, MeoW, Telegram) with sync retry and background resend |
-| `bili-update` | GitHub release selection (PEP 440 via `pep440_rs`) and local self-update installation (platform archive selection, `SHA256SUMS.txt` verification, safe `.tar.gz`/`.zip` extraction, whitelisted replacement that preserves user data files, macOS `.app` re-signing) |
-| `bili-project` | Project/ticket/buyer/address lookup (`getV2`, `infoByDate`, link-goods guests, new mall `items_detail` normalization), ticket-config generation, buyer-identity preview |
-| `btb-server` | axum local API for the Web UI: auth/QR/cookies/accounts, account-scoped project lookup + config generation, persistent task records (`tasks.json`) with per-task account/ticket/buyer/start-time parameters plus the per-task Clash-proxy toggle, task runner (threads, shared limiter, balanced/queue/local_fanout proxy assignment; Clash-enabled accounts stick to distinct listener ports capped by configurable `clashProxyMaxPorts`, default 3), edit/start/stop/delete/export-config endpoints, SSE live logs, notify/proxy settings, proxy connectivity test + provider fetch, update check against `CDDKL/biliTickerBuy-rs` releases, local self-update apply (`POST /api/update/apply`: refuses while tasks run, downloads/verifies/extracts the matching platform package, replaces only packaged files in the install dir, keeps data files untouched, spawns the updated binary with `--restart` and exits after the response so the new server re-binds the same port), time sync; serves `apps/webui/dist`, or the bundled `web/` directory next to the binary when `BTB_WEB_DIST` is unset |
-| `bili-config` | Ticket config JSON model (generation from selection pending) |
-| `bili-proxy` | Proxy list parsing/rotation, provider API detection/fetch/parsing, connectivity testing with exit IP, cooldown/backoff state, per-task proxy list builders; built-in Clash/Mihomo discovery (config parsing with a configurable listener cap, isolated auxiliary core with one loopback HTTP listener per node, Bilibili health probe and unique exit-IP pool) |
-| `bili-testkit` | Dev-only blocking adapter over `wiremock` for loopback e2e tests; `btb-mock-bilibili` binary (scripted fake Bilibili) for browser e2e |
-| `btb-cli` | `btb` binary (currently `errcode`, `--version`) |
-
-## JS packages (pnpm workspace)
+### Apps
 
 | Package | Responsibility |
 |---|---|
+| `apps/server` (`btb-server`) | axum local API for the Web UI: auth/QR/cookies/accounts, account-scoped project lookup + config generation, persistent task records (`tasks.json`) with per-task account/ticket/buyer/start-time parameters plus the per-task Clash-proxy toggle, task runner (threads, shared limiter, balanced/queue/local_fanout proxy assignment; Clash-enabled accounts stick to distinct listener ports capped by configurable `clashProxyMaxPorts`, default 3), edit/start/stop/delete/export-config endpoints, SSE live logs, notify/proxy settings, proxy connectivity test + provider fetch, update check against `CDDKL/biliTickerBuy-rs` releases, local self-update apply (`POST /api/update/apply`: refuses while tasks run, downloads/verifies/extracts the matching platform package, replaces only packaged files in the install dir, keeps data files untouched, spawns the updated binary with `--restart` and exits after the response so the new server re-binds the same port), time sync; serves `apps/webui/dist`, or the bundled `web/` directory next to the binary when `BTB_WEB_DIST` is unset |
 | `apps/webui` | Vue 3 + TypeScript SPA. Tabs: 抢票任务 (no current-account display or account switching; the “已登录 X 个账号” control and contact-phone field sit side by side at the top as sibling form fields with matching layout, the account control opens the account-list dialog; time source and refresh-list buttons sit in a toolbar directly above the task list; “添加任务” entry sits in the task list — centered in the empty state or as a trailing add tile in the grid; “添加账号” dialog with a compact logged-in account list (`name(uid)`), QR code + cookie import and auth-state polling while open, all dialogs using UModal’s built-in top-right close button + “添加任务” modal with account selection, project query, ticket/buyers/address, start time and buy parameters plus a per-task “use Clash node egress” toggle shown in add/edit with a port-cap hint and non-blocking shared-account/proxy-exit warning alerts + task cards with top-level non-blocking shared-account/proxy-exit warning alerts, activity name (truncated) / ticket tier / buyer / account / request interval info, on-card edit and start/stop buttons, an export/delete menu + click-card live log dialog + localStorage history dropdowns for contact phone, project link, buyer name/phone with default last-used fill and per-entry delete), 日志 (SSE live log, filter/search/follow), 代理设置 (proxy list save/clear/test, provider API save/fetch, assignment strategy + policy settings including `clashProxyMaxPorts`, plus advisory warnings for direct exits, balanced overlaps and fan-out pool sharing), 推送设置, 检查更新 (check channel, release notes/assets, one-click local update with progress and restart/reload polling), 常见问题. Each tab has its own `vue-router` route (`/tasks`, `/log`, `/proxy`, `/settings`, `/update`, `/problems`); `/` and unknown paths redirect to `/tasks`, and tab components stay cached with `KeepAlive` so switching tabs preserves local state while inactive DOM (including the push-settings password fields) stays detached from the document. First visit follows `prefers-color-scheme`; the header toggle then switches explicitly between dark and light (`@vueuse/core` `useColorMode`, persisted in `btb-theme`) with no separate system-follow option. |
 
-Dependency direction: `btb-server` → (`bili-project`, `bili-purchase`, `bili-auth`, `bili-notify`, `bili-proxy`, `bili-update`, `bili-time`); `btb-cli` → `bili-purchase` → (`bili-auth`, `bili-time`, `bili-http`, `bili-core`); `bili-http` → `bili-proxy`; `bili-notify`/`bili-update` → `bili-http`. Nothing depends on `btb-cli`.
+### Core library and test support
+
+| Package | Responsibility |
+|---|---|
+| `packages/bili-core` (`bili_core`) | Single reusable core library that integrates all domain logic, exposed as modules (`net`, `auth`, `ticket`, `engine`, `notify`, `update`) plus `prelude` re-exports for building custom apps |
+| `bili-testkit` | Dev-only blocking adapter over `wiremock` for loopback e2e tests; `btb-mock-bilibili` binary (scripted fake Bilibili) for browser e2e |
+
+Inside `bili-core`:
+
+- `net`: blocking HTTP client (`ureq`) with configurable base URLs (`Endpoints`), cookie header, 429/non-JSON classification; abstract H2 client with one-shot protocol/timeout recovery, local fan-out createV2 client (JA3 TLS 1.3 + `h2` transport), proxy pool rotation/health and 100001 callback; proxy list parsing/rotation, provider API detection/fetch/parsing, connectivity testing, cooldown/backoff, Clash/Mihomo discovery (configurable listener cap, isolated auxiliary core with one loopback HTTP listener per node, Bilibili health probe and unique exit-IP pool); NTP sync (`rsntp`), bili `Date` header check, calibrated clocks (`TimeUtil`); 会员购 error-code table and message formatting.
+- `auth`: QR login, nav user info, multi-account `CookieManager`, TinyDB-format `KvStore` (`cookies.json`/`config.json`).
+- `ticket`: project/ticket/buyer/address lookup (`getV2`, `infoByDate`, link-goods guests, new mall `items_detail` normalization), ticket-config generation, buyer-identity preview.
+- `notify`: push channels (Bark, ServerChan, PushPlus, Ntfy, MeoW, Telegram) with sync retry and background resend.
+- `engine`: purchase engine and shared runtime: ctoken generation, pre-arm, wait/page gate, prepare → createV2 loop, periodic project re-check scheduler, throttling (`governor` token bucket + backoff), payment info, multi-account planning; ticket config model/validation, persisted runtime settings, misc setting defaults/normalization and settings document assembly; runtime glue (`RunParams`/`RunOverrides`, proxy list + client construction, buy options, clock preparation/sync, `run_buy_with_time`, outcome summary, notification delivery).
+- `update`: GitHub release selection (PEP 440 via `pep440_rs`) and local self-update installation (platform archive selection, `SHA256SUMS.txt` verification, safe `.tar.gz`/`.zip` extraction, whitelisted replacement that preserves user data files, macOS `.app` re-signing).
+
+Dependency direction: `btb-server` → `bili-core`; `bili-core` depends only on third-party libraries and has no dependency on any app or UI. Other applications (custom frontends, bots, automation scripts) depend on `bili-core` alone and use its modules directly or via `bili_core::prelude`.
 
 ## Buy data flow
 
@@ -94,7 +99,7 @@ the explicit browser export action. Normal task/config responses never include c
 
 ## Key tech choices
 
-- `ureq` (blocking) keeps the buy loop simple and deterministic; H2 abstraction, recovery and local fan-out createV2 pool are implemented natively (`h2`) over a custom JA3/JA4-camouflaged TLS 1.3 transport (`crates/bili-http/src/ja3.rs`, `ring` + `h2`). The default `Ja3H2Client` uses this transport for HTTPS requests to show.bilibili.com and falls back to `ureq` for other hosts/non-HTTPS.
+- `ureq` (blocking) keeps the buy loop simple and deterministic; H2 abstraction, recovery and local fan-out createV2 pool are implemented natively (`h2`) over a custom JA3/JA4-camouflaged TLS 1.3 transport (`packages/bili-core/src/net/ja3.rs`, `ring` + `h2`). The default `Ja3H2Client` uses this transport for HTTPS requests to show.bilibili.com and falls back to `ureq` for other hosts/non-HTTPS.
 - `governor` for rate limiting, `rsntp` for NTP, `pep440_rs` for versions, `wiremock` for tests — official/well-maintained crates instead of bespoke code. Custom code: ctoken (Bilibili-specific), backoff policy (a few lines), wiremock blocking adapter (sequenced responses + request recording for sync tests).
 - Web: `axum` + `tower-http` (`ServeDir`) + `tokio-stream` for SSE (SSE over WebSocket: one-way log stream, auto-reconnect with `Last-Event-ID` built into `EventSource`). Blocking crates run in `spawn_blocking` / one thread per buy task.
 - Frontend: official Vue tooling (`@vitejs/plugin-vue`, `vue-tsc`, `@vue/tsconfig`, `@vue/test-utils`), Nuxt UI v4 (`@nuxt/ui` components + Tailwind CSS v4), `vue-router` for per-tab history-mode routes, `@vueuse/core` for theme/interval, `qrcode` for login/payment QR. Theme follows the OS preference on first visit, then toggles between dark and light.
@@ -103,11 +108,11 @@ the explicit browser export action. Normal task/config responses never include c
 
 ## Release, packaging and CI/CD
 
-- Version: Cargo workspace version and `btb-server /api/health` / `btb --version`
-  are `0.3.0`; the first independent release tag is `v0.1.0`.
+- Version: Cargo workspace version and `btb-server /api/health` are `0.3.0`;
+  the first independent release tag is `v0.1.0`.
 - Release artifacts (`v*.*.*` tags): `biliTickerBuy-<tag>-<platform>.tar.gz|zip`
   for `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`,
-  `windows-x86_64`. Each package contains `btb-server`, `btb`, built `web/`
+  `windows-x86_64`. Each package contains `btb-server`, built `web/`
   assets, `start.sh` / `start.bat`, `README.md` and `LICENSE`. Linux/macOS run
   from source builds use the same layout; `btb-server` finds `web/` beside the
   executable automatically.
@@ -121,31 +126,39 @@ the explicit browser export action. Normal task/config responses never include c
   `Dockerfile` for `linux/amd64` and pushes `ghcr.io/cddkl/bilitickerbuy-rs`.
 - `install.sh` downloads the matching release tarball from
   `CDDKL/biliTickerBuy-rs`, installs it under `~/.local/share/biliTickerBuy`
-  and creates the `btb` launcher. `docs/installation.md` and
-  `docs/docker-deployment.md` describe binary, script and Docker usage.
+  and creates the `btb` launcher. Development shell helpers live under
+  `scripts/` and are invoked through root `package.json` scripts.
+  `docs/installation.md` and `docs/docker-deployment.md` describe binary,
+  script and Docker usage.
 - Upstream sync: `git fetch upstream --tags --prune`, inspect changes with
   `git log --oneline main..upstream/main`, then `git merge upstream/main`.
 
 ## Run / build / test
 
+All development commands are managed in the root `package.json` scripts:
+
 ```bash
-cargo build --workspace
-cargo test --workspace          # all network tests hit 127.0.0.1 only
-cargo run -p btb-cli -- errcode 100009
-uv run scripts/test_mapping.py  # regenerate the Python→Rust test table
+pnpm install --frozen-lockfile           # pnpm workspace install
+pnpm run dev                             # Vite dev server, proxies /api → 7860
+pnpm run dev:server                      # API on http://127.0.0.1:7860
+pnpm run build                           # Web UI → apps/webui/dist
+pnpm run build:server                    # Rust release binary
+pnpm run build:all                       # Web UI + Rust release binary
+BTB_WEB_DIST=apps/webui/dist pnpm run dev:server   # serve the built UI + API
+pnpm run test                            # Vitest unit/component tests
+pnpm run test:rust                       # cargo test --workspace --locked
+pnpm run test:all                        # Web UI + Rust tests
+pnpm run e2e                             # build + Playwright (Chrome) vs btb-server + mock Bilibili
+pnpm run check                           # oxfmt + oxlint (type-aware) for the JS workspace
+pnpm run ready                           # full check, tests and builds
 ```
 
-Web UI:
+Individual Rust commands remain available for targeted work (all network tests
+hit 127.0.0.1 only):
 
 ```bash
-vp install                              # pnpm workspace install
-cargo run -p btb-server                 # API on http://127.0.0.1:7860
-vp run webui#dev                        # Vite dev server, proxies /api → 7860
-vp run webui#build                      # → apps/webui/dist
-BTB_WEB_DIST=apps/webui/dist cargo run -p btb-server   # serve the built UI + API
-vp run webui#test                       # Vitest unit/component tests
-vp run webui#e2e                        # build + Playwright (Chrome) vs btb-server + mock Bilibili
-vp check                                # oxfmt + oxlint (type-aware) for the JS workspace
+cargo build --workspace
+cargo test -p bili-core
 ```
 
 `btb-server` env: `BTB_BIND` (default `127.0.0.1:7860`), `BTB_DATA_DIR` (cookies.json, config.json,
@@ -156,7 +169,7 @@ Point the client at another server (e.g. a local mock) with
 
 ## Deploy
 
-Release packages contain `btb-server`, `btb`, `web/` and launch scripts; `btb-server` resolves
+Release packages contain `btb-server`, `web/` and launch scripts; `btb-server` resolves
 `BTB_WEB_DIST` first, then `web/` next to the executable, then `apps/webui/dist` in the working
 directory. `BTB_BIND` controls the listen address and `BTB_DATA_DIR` controls where runtime data is
 stored. Docker builds the same binaries + Web UI in a multi-stage `Dockerfile`

@@ -229,7 +229,7 @@ echo "[biliTickerBuy] 正在安装到 $INSTALL_DIR..."
 mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 rm -rf "$INSTALL_DIR/web"
 cp -R "$PACKAGE_DIR/." "$INSTALL_DIR/"
-chmod +x "$INSTALL_DIR/btb-server" "$INSTALL_DIR/btb" "$INSTALL_DIR/start.sh" 2>/dev/null || true
+chmod +x "$INSTALL_DIR/btb-server" "$INSTALL_DIR/start.sh" 2>/dev/null || true
 
 cat >"$LAUNCHER_PATH" <<EOF
 #!/usr/bin/env sh

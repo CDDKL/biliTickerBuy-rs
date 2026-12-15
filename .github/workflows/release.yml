@@ -34,7 +34,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Web UI
-        run: pnpm exec vp run webui#build
+        run: pnpm run build
 
       - name: Upload Web UI bundle
         uses: actions/upload-artifact@v4
@@ -98,9 +98,9 @@ jobs:
         shell: bash
         run: |
           if [ -n "${{ matrix.target }}" ]; then
-            cargo build --release --locked --target "${{ matrix.target }}" -p btb-server -p btb-cli
+            cargo build --release --locked --target "${{ matrix.target }}" -p btb-server
           else
-            cargo build --release --locked -p btb-server -p btb-cli
+            cargo build --release --locked -p btb-server
           fi
 
       - name: Stage package
@@ -121,13 +121,11 @@ jobs:
           fi
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "${BIN_DIR}/btb-server.exe" "${STAGE}/"
-            cp "${BIN_DIR}/btb.exe" "${STAGE}/"
             cp assets/launcher/start.bat "${STAGE}/"
           else
             cp "${BIN_DIR}/btb-server" "${STAGE}/"
-            cp "${BIN_DIR}/btb" "${STAGE}/"
             cp assets/launcher/start.sh "${STAGE}/"
-            chmod +x "${STAGE}/btb-server" "${STAGE}/btb" "${STAGE}/start.sh"
+            chmod +x "${STAGE}/btb-server" "${STAGE}/start.sh"
           fi
           cp README.md LICENSE "${STAGE}/"
           echo "PKG=${PKG}" >> "${GITHUB_ENV}"
