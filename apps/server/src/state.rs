@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, Mutex as AsyncMutex, Notify};
 
 /// Maximum number of log events retained in the in-memory ring buffer.
-const LOG_CAP: usize = 5000;
+pub(crate) const LOG_CAP: usize = 5000;
 
 /// Shared inner state guarded by `Arc` and handed to every API handler.
 pub struct Inner {

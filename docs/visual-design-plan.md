@@ -15,7 +15,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 - Display / hero: no marketing hero; brand mark is the header title `biliTickerBuy` (`text-base font-semibold tracking-tight`) with subtitle `B 站抢票控制台` (`text-xs text-muted`).
 - Body / UI: `"Inter", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`.
-- Log output: monospace stack (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) at `12px`, `line-height: 1.65`, with `.log-line` preserving line breaks and long tokens.
+- Log output: monospace stack (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) at `12px`, `line-height: 1.65`, with `.log-line` preserving line breaks and long tokens in dialogs. The virtualized `/log` panel uses fixed-height single-line `.log-row` entries with ellipsis and a full-text `title` tooltip; a spacer sized by total log count drives the scrollbar.
 
 ## Color
 
@@ -59,7 +59,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | Screen / route | Platform | Purpose | Notes |
 | --- | --- | --- | --- |
 | 抢票任务 (`/tasks`) | Web | Task cards, account summary, add-task dialog | Default tab (`/` redirects here); empty state centers add button; shows proxy-exit/shared-account warning banners and Clash toggle in the add/edit modal |
-| 日志 (`/log`) | Web | Live task log panel | `.log-panel` monospace styling |
+| 日志 (`/log`) | Web | Live task log panel | `.log-panel` monospace styling; newest page on entry, older pages lazy-loaded on upward scroll, virtualized rows with total-count scrollbar |
 | 代理设置 (`/proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column; includes `clashProxyMaxPorts` and advisory exit-overlap warnings |
 | 推送设置 (`/settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
 | 检查更新 (`/update`) | Web | Update check, release notes/assets, and one-click local update | “立即更新” downloads/replaces the local installation, keeps configs intact, reflects progress/result on the button plus a floating toast, waits for the restarted server version and reloads; links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
@@ -84,3 +84,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | 检查更新 adds one-click local self-update with progress/error alerts and automatic reload after server restart; helper text notes configs/data are preserved |
 | 2026-12-15 | Task card edit and start/stop buttons moved onto the card; info slimmed to activity name (truncated), ticket tier, buyer, account and request interval |
 | 2026-12-15 | Operation results moved from top in-page notification banners to button loading/success states plus top-center floating toasts |
+| 2026-12-15 | 日志 tab paginates and virtualizes logs: newest page first, older pages on upward scroll, scrollbar sized from server total |

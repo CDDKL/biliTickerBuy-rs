@@ -10,6 +10,7 @@ import {
   eventLevel,
   filterEvents,
   formatEvent,
+  LOG_PAGE_SIZE,
   subscribeLogs,
   type LogBatcher,
 } from "../lib/logs.ts";
@@ -55,9 +56,11 @@ function onOpenChange(open: boolean) {
 }
 
 onMounted(async () => {
+  let latestSeq: number | undefined;
   try {
-    const initial = await api.logs(props.task.id);
-    events.value = appendEvents(events.value, initial);
+    const page = await api.logs({ task: props.task.id, limit: LOG_PAGE_SIZE });
+    latestSeq = page.latest_seq;
+    events.value = appendEvents(events.value, page.events);
   } catch {
     // Live SSE below can still populate the dialog if the snapshot request fails.
   }
@@ -66,7 +69,7 @@ onMounted(async () => {
     events.value = appendEvents(events.value, batch);
   });
   stop = subscribeLogs(
-    api.logStreamUrl(props.task.id),
+    api.logStreamUrl(props.task.id, latestSeq),
     (ev) => {
       if (ev.task_id === props.task.id) batcher?.push(ev);
     },

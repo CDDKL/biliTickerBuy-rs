@@ -154,6 +154,22 @@ export interface LogEvent {
   attempt_current?: number;
   attempt_total?: number;
 }
+export interface LogQuery {
+  task?: number;
+  text?: string;
+  before?: number;
+  after?: number;
+  limit?: number;
+}
+export interface LogPage {
+  events: LogEvent[];
+  total: number;
+  limit: number;
+  has_more: boolean;
+  capacity: number;
+  latest_seq: number;
+  task_ids: number[];
+}
 export type SettingValue = string | number | boolean;
 export type Settings = Record<string, SettingValue>;
 export type NotifySettings = Settings;
@@ -209,6 +225,17 @@ export class ApiError extends Error {
 
 type Fetch = typeof fetch;
 
+/** Builds a leading-`?` query string from defined non-empty parameters. */
+function toQuery(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === "") continue;
+    search.set(key, String(value));
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : "";
+}
+
 export function createApi(base = "", fetchImpl: Fetch = (...a) => fetch(...a)) {
   async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
     const r = await fetchImpl(`${base}/api${path}`, {
@@ -262,7 +289,17 @@ export function createApi(base = "", fetchImpl: Fetch = (...a) => fetch(...a)) {
     deleteTask: (id: number) => req<{ removed: number }>("DELETE", `/tasks/${id}`),
     taskConfig: (id: number) => req<Record<string, unknown>>("GET", `/tasks/${id}/config`),
     stopTask: (id: number) => req<{ id: number }>("POST", `/tasks/${id}/stop`),
-    logs: (task?: number) => req<LogEvent[]>("GET", `/logs${task ? `?task=${task}` : ""}`),
+    logs: (q: LogQuery = {}) =>
+      req<LogPage>(
+        "GET",
+        `/logs${toQuery({
+          task: q.task,
+          text: q.text?.trim(),
+          before: q.before,
+          after: q.after,
+          limit: q.limit,
+        })}`,
+      ),
     settings: () => req<Settings>("GET", "/settings"),
     saveSettings: (s: Settings) => req<Settings>("PUT", "/settings", s),
     notifyTest: () => req<{ name: string; ok: boolean }[]>("POST", "/notify/test"),
@@ -277,7 +314,8 @@ export function createApi(base = "", fetchImpl: Fetch = (...a) => fetch(...a)) {
     time: () => req<{ timeoffset: number; source: string }>("GET", "/time"),
     syncTime: () => req<{ timeoffset: number; source: string }>("POST", "/time/sync"),
     errcode: (code: number) => req<{ code: number; message: string }>("GET", `/errcode/${code}`),
-    logStreamUrl: (task?: number) => `${base}/api/logs/stream${task ? `?task=${task}` : ""}`,
+    logStreamUrl: (task?: number, after?: number) =>
+      `${base}/api/logs/stream${toQuery({ task, after })}`,
   };
 }
 

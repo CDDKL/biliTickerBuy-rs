@@ -31,11 +31,15 @@ describe("api client", () => {
     const api = createApi("", f as unknown as typeof fetch);
     await api.project("https://show.bilibili.com/x?id=1&a=b", "2026-10-03");
     await api.deleteConfig("a b/c.json");
+    await api.logs({ task: 3, text: "库存", before: 9, limit: 50 });
     expect(f.mock.calls[0]![0]).toBe(
       "/api/project?input=https%3A%2F%2Fshow.bilibili.com%2Fx%3Fid%3D1%26a%3Db&date=2026-10-03",
     );
     expect(f.mock.calls[1]![0]).toBe("/api/configs/a%20b%2Fc.json");
+    expect(f.mock.calls[2]![0]).toBe("/api/logs?task=3&text=%E5%BA%93%E5%AD%98&before=9&limit=50");
     expect(api.logStreamUrl(3)).toBe("/api/logs/stream?task=3");
+    expect(api.logStreamUrl(3, 42)).toBe("/api/logs/stream?task=3&after=42");
+    expect(api.logStreamUrl(undefined, 42)).toBe("/api/logs/stream?after=42");
   });
   it("scopes project queries by account and calls task draft endpoints", async () => {
     const f = fakeFetch(200, { task_ids: [5], task: {} });

@@ -25,7 +25,13 @@ const mocks = vi.hoisted(() => ({
   taskConfig: vi.fn(),
   stopTask: vi.fn(),
   logs: vi.fn(),
-  logStreamUrl: vi.fn((id?: number) => `/api/logs/stream${id ? `?task=${id}` : ""}`),
+  logStreamUrl: vi.fn((id?: number, after?: number) => {
+    const params = new URLSearchParams();
+    if (id != null) params.set("task", String(id));
+    if (after != null) params.set("after", String(after));
+    const qs = params.toString();
+    return `/api/logs/stream${qs ? `?${qs}` : ""}`;
+  }),
   time: vi.fn(),
   syncTime: vi.fn(),
   update: vi.fn(),
@@ -43,6 +49,7 @@ import type { AuthState } from "../lib/api.ts";
 import { resetHistoryStores, useHistory } from "../lib/history.ts";
 import { resetProjectHistory, useProjectHistory } from "../lib/projectHistory.ts";
 import { TASK_DRAFT_KEY } from "../lib/taskDraft.ts";
+import LogTab from "./LogTab.vue";
 import ProblemsTab from "./ProblemsTab.vue";
 import ProxyTab from "./ProxyTab.vue";
 import SettingsTab from "./SettingsTab.vue";
@@ -114,6 +121,19 @@ const baseTask = {
   result: { message: "任务结束：success", payment: { payment_code_url: "weixin://pay/777" } },
 };
 
+/** Builds an empty paginated log response fixture. */
+function emptyLogPage() {
+  return {
+    events: [],
+    total: 0,
+    limit: 200,
+    has_more: false,
+    capacity: 5000,
+    latest_seq: 0,
+    task_ids: [],
+  };
+}
+
 /** Seeds the on-mount API calls with default fixtures. */
 function seedTasksMocks(tasks: object[] = []) {
   mocks.authState.mockResolvedValue(authState);
@@ -125,7 +145,7 @@ function seedTasksMocks(tasks: object[] = []) {
     proxyAssignmentStrategy: "balanced",
     clashProxyMaxPorts: 3,
   });
-  mocks.logs.mockResolvedValue([]);
+  mocks.logs.mockResolvedValue(emptyLogPage());
 }
 
 const mountedWrappers: VueWrapper[] = [];
@@ -178,6 +198,82 @@ function clickMenuItem(testId: string) {
 function openMenuText(): string {
   return document.body.querySelector('[role="menu"]')?.textContent ?? "";
 }
+
+describe("LogTab", () => {
+  it("loads only the newest page and sizes the virtual spacer from the total", async () => {
+    const latest = Array.from({ length: 200 }, (_, i) => ({
+      seq: 4801 + i,
+      task_id: 1,
+      ts: 0,
+      kind: "log",
+      message: `m${4801 + i}`,
+    }));
+    mocks.logs.mockResolvedValue({
+      ...emptyLogPage(),
+      events: latest,
+      total: 5000,
+      has_more: true,
+      latest_seq: 5000,
+      task_ids: [1, 2],
+    });
+    const w = mountView(LogTab);
+    await flushPromises();
+    expect(mocks.logs).toHaveBeenCalledWith({ task: undefined, text: undefined, limit: 200 });
+    expect(logMocks.subscribeLogs).toHaveBeenCalledWith(
+      "/api/logs/stream?after=5000",
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(w.get('[data-testid="log-spacer"]').attributes("style")).toContain(
+      `height: ${5000 * 22}px`,
+    );
+    const lines = w.findAll('[data-testid="log-line"]');
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThan(200);
+    expect(lines.at(-1)?.text()).toContain("m5000");
+    expect(w.get('[data-testid="log"]').text()).not.toContain("m4801");
+  });
+
+  it("loads the previous page when scrolling to the top", async () => {
+    const latest = [
+      { seq: 3, task_id: 1, ts: 0, kind: "log", message: "m3" },
+      { seq: 4, task_id: 1, ts: 0, kind: "log", message: "m4" },
+    ];
+    mocks.logs
+      .mockResolvedValueOnce({
+        ...emptyLogPage(),
+        events: latest,
+        total: 4,
+        has_more: true,
+        latest_seq: 4,
+        task_ids: [1],
+      })
+      .mockResolvedValueOnce({
+        ...emptyLogPage(),
+        events: [
+          { seq: 1, task_id: 1, ts: 0, kind: "log", message: "m1" },
+          { seq: 2, task_id: 1, ts: 0, kind: "log", message: "m2" },
+        ],
+        total: 4,
+        latest_seq: 4,
+        task_ids: [1],
+      });
+    const w = mountView(LogTab);
+    await flushPromises();
+    const box = w.get('[data-testid="log"]');
+    box.element.scrollTop = 0;
+    await box.trigger("scroll");
+    await flushPromises();
+    expect(mocks.logs).toHaveBeenLastCalledWith({
+      task: undefined,
+      text: undefined,
+      before: 3,
+      limit: 200,
+    });
+    const lines = w.findAll('[data-testid="log-line"]');
+    expect(lines.map((line) => line.text().trim().slice(-2))).toEqual(["m1", "m2", "m3", "m4"]);
+  });
+});
 
 describe("ProblemsTab", () => {
   it("lists tips and resource links", () => {
@@ -297,9 +393,13 @@ describe("ProxyTab", () => {
 describe("TasksTab", () => {
   it("shows task cards, opens logs on card click and deletes from the menu", async () => {
     seedTasksMocks([baseTask]);
-    mocks.logs.mockResolvedValue([
-      { seq: 1, task_id: 1, ts: 1, kind: "log", message: "[100009] 库存不足" },
-    ]);
+    mocks.logs.mockResolvedValue({
+      ...emptyLogPage(),
+      events: [{ seq: 1, task_id: 1, ts: 1, kind: "log", message: "[100009] 库存不足" }],
+      total: 1,
+      latest_seq: 1,
+      task_ids: [1],
+    });
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     mocks.taskConfig.mockResolvedValue({ buyer: "张三", cookies: [] });
     const w = mountView(TasksTab);
@@ -332,7 +432,7 @@ describe("TasksTab", () => {
     await flushPromises();
     expect(w.get('[data-testid="task-log-dialog"]').text()).toContain("[100009] 库存不足");
     expect(logMocks.subscribeLogs).toHaveBeenCalledWith(
-      "/api/logs/stream?task=1",
+      "/api/logs/stream?task=1&after=1",
       expect.any(Function),
       expect.any(Function),
     );

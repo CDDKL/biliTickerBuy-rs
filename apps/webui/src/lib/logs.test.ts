@@ -7,7 +7,10 @@ import {
   eventLevel,
   filterEvents,
   formatEvent,
+  LOG_ROW_HEIGHT,
+  prependEvents,
   subscribeLogs,
+  visibleLogRows,
 } from "./logs.ts";
 
 const ev = (seq: number, extra: Partial<LogEvent> = {}): LogEvent => ({
@@ -39,6 +42,13 @@ describe("appendEvent", () => {
     expect(next.map((e) => e.seq)).toEqual([2, 3, 4, 5]);
     expect(initial.map((e) => e.seq)).toEqual([1, 2]);
     expect(appendEvents(initial, [ev(1)])).toBe(initial);
+  });
+  it("prepends only older events from an earlier page", () => {
+    const l = [ev(4), ev(5)];
+    expect(prependEvents(l, [ev(1), ev(2), ev(3), ev(4)]).map((e) => e.seq)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+    expect(prependEvents(l, [ev(5), ev(6)])).toBe(l);
   });
   it("coalesces pushed events into one batched callback", () => {
     vi.useFakeTimers();
@@ -82,6 +92,25 @@ describe("levels and formatting", () => {
     expect(filterEvents(l, { task: 2 }).map((e) => e.seq)).toEqual([2]);
     expect(filterEvents(l, { text: "库存" }).map((e) => e.seq)).toEqual([2]);
     expect(filterEvents(l, {})).toHaveLength(3);
+  });
+});
+
+describe("virtual rows", () => {
+  it("maps the newest loaded suffix to absolute total rows", () => {
+    const loaded = [ev(99), ev(100)];
+    const rows = visibleLogRows(
+      loaded,
+      100,
+      98 * LOG_ROW_HEIGHT,
+      LOG_ROW_HEIGHT * 4,
+      LOG_ROW_HEIGHT,
+      0,
+    );
+    expect(rows.map((r) => [r.index, r.event.seq])).toEqual([
+      [98, 99],
+      [99, 100],
+    ]);
+    expect(visibleLogRows(loaded, 100, 0, LOG_ROW_HEIGHT * 4, LOG_ROW_HEIGHT, 0)).toEqual([]);
   });
 });
 

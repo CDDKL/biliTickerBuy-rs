@@ -146,7 +146,7 @@ test("login → add task → task card → log dialog → edit → export → de
   await expect(log).toContainText("[100009] 库存不足");
   await expect(log).toContainText("任务结束：success");
   await page.getByPlaceholder("搜索日志").fill("库存");
-  await expect(log.locator("div")).toHaveCount(1);
+  await expect(log.getByTestId("log-line")).toHaveCount(1);
   expect(blockedRequests).toEqual([]);
 });
 

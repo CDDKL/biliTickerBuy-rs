@@ -72,9 +72,16 @@ Dependency direction: `btb-server` → `bili-core`; `bili-core` depends only on 
 8. Success → `getPayParam` → `PaymentResult` (falls back to order detail URL) → notifications.
 
 Events (`BuyEvent`, serde-serialisable) are pushed to a callback; `btb-server` stamps them with
-`seq`/`task_id`/`ts`, keeps the last 5000 in a ring buffer and broadcasts them. `GET /api/logs/stream`
+`seq`/`task_id`/`ts`, keeps the last 5000 in a ring buffer and broadcasts them. `GET /api/logs`
+supports cursor pagination (`task`, `text`, `before`, `after`, `limit`; default 200, max 1000) and
+returns `{ events, total, limit, has_more, capacity, latest_seq, task_ids }`. `before` pages
+backward from older events while the default (no `after`) returns the newest page in ascending
+order; `total` counts all matching buffered events independent of the cursor. `GET /api/logs/stream`
 (SSE) replays the backlog after `?after=` / `Last-Event-ID`, then streams live, so reconnects
-don't lose or duplicate lines (the UI also drops `seq` ≤ last seen).
+don't lose or duplicate lines (the UI also drops `seq` ≤ last seen). The Web UI requests only the
+newest page on entry, opens SSE after `latest_seq` to skip server backlog replay, lazily loads
+older pages with `before` while scrolling up, and virtualizes rows with a spacer sized from
+`total` so only visible lines are rendered.
 
 Task flow: the add/edit modal asks `GET /api/project?input=&uid=` so lookup uses the selected
 account's cookies and stores the context per `(uid, project_id)`. Confirming calls

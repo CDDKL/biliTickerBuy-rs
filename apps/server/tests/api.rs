@@ -74,6 +74,7 @@ fn bili(s: &MockServer) {
 struct Api {
     app: axum::Router,
     rt: tokio::runtime::Runtime,
+    state: AppState,
 }
 impl Api {
     fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -104,12 +105,13 @@ impl Api {
 fn setup(name: &str) -> (MockServer, Api) {
     let s = MockServer::start();
     bili(&s);
-    let st = AppState::new(ServerConfig::offline(s.url(), data_dir(name))).unwrap();
+    let state = AppState::new(ServerConfig::offline(s.url(), data_dir(name))).unwrap();
     (
         s,
         Api {
-            app: router(st),
+            app: router(state.clone()),
             rt: tokio::runtime::Runtime::new().unwrap(),
+            state,
         },
     )
 }
@@ -164,30 +166,22 @@ fn qr_login_then_config_then_buy_success() {
     }
     assert_eq!(status, "success");
     let logs = api.call("GET", &format!("/api/logs?task={id}"), None).1;
-    let msgs: Vec<String> = logs
-        .as_array()
-        .unwrap()
+    let events = logs["events"].as_array().unwrap();
+    let msgs: Vec<String> = events
         .iter()
         .filter_map(|e| e["message"].as_str().map(String::from))
         .collect();
     assert!(msgs.iter().any(|m| m == "[100009] 库存不足"), "{msgs:?}");
-    assert!(logs
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|e| e["kind"] == "payment_qr"));
+    assert!(events.iter().any(|e| e["kind"] == "payment_qr"));
+    assert_eq!(logs["total"], events.len());
+    assert_eq!(logs["has_more"], false);
     // the generated config carried the QR-login cookies into createV2
     assert_eq!(
         s.requests_to("/api/ticket/order/createV2")[0].header("cookie"),
         Some("SESSDATA=sess; bili_jct=csrf")
     );
     // seq is strictly increasing
-    let seqs: Vec<u64> = logs
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| e["seq"].as_u64().unwrap())
-        .collect();
+    let seqs: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
     assert!(seqs.windows(2).all(|w| w[0] < w[1]));
 }
 
@@ -218,6 +212,64 @@ fn sse_stream_replays_backlog_after_cursor() {
         text.contains("event: log") && text.contains("id: "),
         "{text}"
     );
+}
+
+#[test]
+fn logs_paginate_and_filter_with_totals() {
+    let (_s, api) = setup("logs-pages");
+    for i in 1..=5 {
+        api.state.emit(
+            Some(1),
+            json!({"kind": "log", "message": format!("task-1-{i}")}),
+        );
+    }
+    api.state
+        .emit(Some(2), json!({"kind": "log", "message": "other task"}));
+
+    let (st, latest) = api.call("GET", "/api/logs?task=1&limit=2", None);
+    assert_eq!(st, StatusCode::OK, "{latest}");
+    assert_eq!(latest["total"], 5);
+    assert_eq!(latest["limit"], 2);
+    assert_eq!(latest["has_more"], true);
+    assert_eq!(latest["capacity"], 5000);
+    assert_eq!(latest["latest_seq"], 6);
+    assert_eq!(latest["task_ids"], json!([1, 2]));
+    let seqs: Vec<u64> = latest["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["seq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(seqs, vec![4, 5]);
+
+    let (_, older) = api.call(
+        "GET",
+        &format!("/api/logs?task=1&limit=2&before={}", seqs[0]),
+        None,
+    );
+    assert_eq!(older["total"], 5);
+    assert_eq!(older["has_more"], true);
+    let older_seqs: Vec<u64> = older["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["seq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(older_seqs, vec![2, 3]);
+
+    let (_, oldest) = api.call(
+        "GET",
+        &format!("/api/logs?task=1&limit=2&before={}", older_seqs[0]),
+        None,
+    );
+    assert_eq!(oldest["has_more"], false);
+    assert_eq!(oldest["events"].as_array().unwrap().len(), 1);
+    assert_eq!(oldest["events"][0]["seq"], 1);
+
+    let (_, searched) = api.call("GET", "/api/logs?text=TASK-1-4&limit=10", None);
+    assert_eq!(searched["total"], 1);
+    assert_eq!(searched["has_more"], false);
+    assert_eq!(searched["events"][0]["seq"], 4);
 }
 
 #[test]
@@ -482,8 +534,9 @@ fn start_task_rejects_empty_proxy_pool_when_direct_disabled() {
     std::fs::write(dir.join("configs/a.json"), "{}").unwrap();
     let st = AppState::new(ServerConfig::offline(s.url(), dir)).unwrap();
     let api = Api {
-        app: router(st),
+        app: router(st.clone()),
         rt: tokio::runtime::Runtime::new().unwrap(),
+        state: st,
     };
     let (status, v) = api.call(
         "PUT",
@@ -770,9 +823,11 @@ fn saved_tasks_survive_server_restart() {
     let s = MockServer::start();
     bili(&s);
     let dir = data_dir("task-restart");
+    let state = AppState::new(ServerConfig::offline(s.url(), dir.clone())).unwrap();
     let api = Api {
-        app: router(AppState::new(ServerConfig::offline(s.url(), dir.clone())).unwrap()),
+        app: router(state.clone()),
         rt: tokio::runtime::Runtime::new().unwrap(),
+        state,
     };
     api.call(
         "POST",
@@ -811,9 +866,11 @@ fn saved_tasks_survive_server_restart() {
     }
     drop(api);
 
+    let restarted_state = AppState::new(ServerConfig::offline(s.url(), dir)).unwrap();
     let restarted = Api {
-        app: router(AppState::new(ServerConfig::offline(s.url(), dir)).unwrap()),
+        app: router(restarted_state.clone()),
         rt: tokio::runtime::Runtime::new().unwrap(),
+        state: restarted_state,
     };
     let tasks = restarted.call("GET", "/api/tasks", None).1;
     assert_eq!(tasks[0]["id"], id);
@@ -931,8 +988,9 @@ fn update_apply_replaces_program_and_keeps_configs() {
     let config_before = std::fs::read_to_string(install.join("config.json")).unwrap();
     let cookies_before = std::fs::read_to_string(install.join("cookies.json")).unwrap();
     let api = Api {
-        app: router(state),
+        app: router(state.clone()),
         rt: tokio::runtime::Runtime::new().unwrap(),
+        state,
     };
     let (st, body) = api.call(
         "POST",

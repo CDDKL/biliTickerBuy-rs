@@ -33,3 +33,10 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Virtualized /log rows use one fixed line; the full text stays available via the title tooltip. */
+.log-line.log-row {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
