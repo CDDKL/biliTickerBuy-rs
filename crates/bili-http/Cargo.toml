@@ -14,8 +14,7 @@ percent-encoding = "2"
 h2 = "0.4"
 http = "1"
 bytes = "1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-webpki-roots = "0.26"
+ring = "0.17"
 tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync"] }
 
 [dev-dependencies]

@@ -31,6 +31,14 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 - Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
 - The edit-task dialog is available for queued/running tasks too; it shows a warning that saving stops the current run, and the footer offers a secondary "保存修改" action plus a primary "保存并运行" action that restarts the task with the saved settings.
 
+## Proxy and task warnings
+
+- Warning/informational alerts use non-blocking `UAlert color="warning" variant="soft"` with a lucide icon and concise Chinese description; hard validation errors stay inline/above the primary action, never as silent blocking.
+- Task add/edit modal (`TaskModal`) includes the “使用 Clash 节点独立出口（每个账号固定独立端口）” checkbox (`use-clash-proxy`). When enabled, a muted helper hint (`clash-port-hint`) states the configured `clashProxyMaxPorts` cap (default 3) and the sticky-account / least-used-port reuse policy.
+- Contextual modal warnings (`modal-proxy-exit-warning`, `modal-same-account-warning`) sit inside the buy-parameters section so conflicts are visible before saving.
+- 抢票任务 shows top-level advisory banners between the toolbar and the task grid: `task-proxy-exit-warning` summarizes tasks that may share one proxy exit at simultaneous start (Clash same port/cap overflow, balanced-assignment overlap, fan-out pool sharing, or local direct connection) and `task-same-account-warning` warns when multiple tasks reuse one account (rate limiting even with different IPs).
+- 代理设置 adds the Clash port-cap number input (`setting-clashProxyMaxPorts`, default 3, range 1–64) with helper text, and `proxy-settings-warnings` renders advisory warnings for enabled/implicit local direct exit, balanced-assignment collisions, fan-out pool sharing, and “no proxy + direct disabled”.
+
 ## Motion
 
 - Intentional motions: sticky header backdrop blur, Nuxt UI default hover/active transitions on buttons and tabs, dialog open/close transitions.
@@ -40,9 +48,9 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 | Screen / route | Platform | Purpose | Notes |
 | --- | --- | --- | --- |
-| 抢票任务 (`/tasks`) | Web | Task cards, account summary, add-task dialog | Default tab (`/` redirects here); empty state centers add button |
+| 抢票任务 (`/tasks`) | Web | Task cards, account summary, add-task dialog | Default tab (`/` redirects here); empty state centers add button; shows proxy-exit/shared-account warning banners and Clash toggle in the add/edit modal |
 | 日志 (`/log`) | Web | Live task log panel | `.log-panel` monospace styling |
-| 代理设置 (`/proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column |
+| 代理设置 (`/proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column; includes `clashProxyMaxPorts` and advisory exit-overlap warnings |
 | 推送设置 (`/settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
 | 检查更新 (`/update`) | Web | Update check and download info | Links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
 | 常见问题 (`/problems`) | Web | Troubleshooting guidance and issue tracker link | Links to repository issue tracker |
@@ -55,3 +63,5 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Task edit dialog supports active tasks and adds a primary "保存并运行" footer action |
 | 2026-12-15 | Each header tab maps to its own `vue-router` path (`/tasks`, `/log`, `/proxy`, `/settings`, `/update`, `/problems`) |
 | 2026-12-15 | Theme toggle switches only between dark and light; first visit follows the OS color scheme |
+| 2026-12-15 | Default task request interval raised to 1000ms in the add/edit modal |
+| 2026-12-15 | Per-task Clash proxy egress toggle/hint, task and modal conflict warnings, and `clashProxyMaxPorts` setting with proxy-tab warnings |

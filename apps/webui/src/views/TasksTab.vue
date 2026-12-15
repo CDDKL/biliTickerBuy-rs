@@ -11,9 +11,10 @@ import USeparator from "@nuxt/ui/components/Separator.vue";
 import { useIntervalFn, useTimeoutFn } from "@vueuse/core";
 import { computed, onMounted, ref, watch } from "vue";
 import HistoryInput from "../components/HistoryInput.vue";
-import { api, type AuthState, type TaskInfo } from "../lib/api.ts";
+import { api, type AuthState, type Settings, type TaskInfo } from "../lib/api.ts";
 import { STATUS_TEXT, maskPhone } from "../lib/format.ts";
 import { useHistory } from "../lib/history.ts";
+import { buildTaskWarnings } from "../lib/taskWarnings.ts";
 import AccountListDialog from "./AccountListDialog.vue";
 import AddAccountDialog from "./AddAccountDialog.vue";
 import QrImage from "./QrImage.vue";
@@ -22,9 +23,13 @@ import TaskModal from "./TaskModal.vue";
 
 const auth = ref<AuthState | null>(null);
 const tasks = ref<TaskInfo[]>([]);
+const settings = ref<Settings>({});
 const time = ref<{ timeoffset: number; source: string } | null>(null);
 const error = ref("");
 const notice = ref("");
+
+/** Computes advisory warnings for shared proxy exits and repeated accounts. */
+const taskWarnings = computed(() => buildTaskWarnings(tasks.value, settings.value));
 
 const phoneHistory = useHistory("contact-phone");
 const phone = ref(phoneHistory.latest.value);
@@ -105,10 +110,18 @@ const refreshAuth = () =>
     await fetchAuth();
   });
 
-/** Refreshes the task list and clock status from the server. */
+/** Refreshes the task list, proxy settings and clock status from the server. */
 const refresh = () =>
   guard(async () => {
-    [tasks.value, time.value] = await Promise.all([api.tasks(), api.time()]);
+    const [nextTasks, nextTime, nextSettings] = await Promise.all([
+      api.tasks(),
+      api.time(),
+      api.settings().catch(() => ({})),
+    ]);
+    tasks.value = nextTasks;
+    time.value = nextTime;
+    settings.value =
+      nextSettings && typeof nextSettings === "object" ? (nextSettings as Settings) : {};
   });
 
 /** Shows a success notice emitted by the add-account dialog. */
@@ -298,6 +311,24 @@ onMounted(() => {
       icon="i-lucide-circle-check"
       :title="notice"
       role="status"
+    />
+    <UAlert
+      v-if="taskWarnings.proxyExit.length"
+      color="warning"
+      variant="soft"
+      icon="i-lucide-triangle-alert"
+      title="代理出口重叠风险"
+      :description="taskWarnings.proxyExit.join(' ')"
+      data-testid="task-proxy-exit-warning"
+    />
+    <UAlert
+      v-if="taskWarnings.sharedAccount.length"
+      color="warning"
+      variant="soft"
+      icon="i-lucide-users-round"
+      title="同一账号重复使用提醒"
+      :description="taskWarnings.sharedAccount.join(' ')"
+      data-testid="task-same-account-warning"
     />
 
     <UCard :ui="{ body: 'p-4 sm:p-5' }">
@@ -550,6 +581,8 @@ onMounted(() => {
       :accounts="auth?.accounts ?? []"
       :default-uid="defaultUid"
       :task="editor.task ?? null"
+      :tasks="tasks"
+      :settings="settings"
       @close="editor = null"
       @saved="onSaved"
     />

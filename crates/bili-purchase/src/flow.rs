@@ -129,7 +129,7 @@ impl Default for BuyOptions {
             stock_retry_interval: Duration::from_millis(1500),
             rate_limit_delay: Duration::from_millis(300),
             max_backoff: Duration::from_secs(10),
-            min_request_gap: Duration::from_millis(300),
+            min_request_gap: Duration::from_millis(1000),
             limiter: None,
             max_rounds: None,
             page_gate: None,

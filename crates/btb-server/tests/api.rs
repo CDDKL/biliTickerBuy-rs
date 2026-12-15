@@ -342,6 +342,7 @@ fn proxy_settings_roundtrip_normalize_and_validate() {
     assert_eq!(defaults["proxyApiProtocol"], "auto");
     assert_eq!(defaults["proxyIncludeDirect"], true);
     assert_eq!(defaults["h2ConnectionsPerSourceIp"], 3);
+    assert_eq!(defaults["clashProxyMaxPorts"], 3);
 
     let (st, v) = api.call(
         "PUT",
@@ -352,6 +353,7 @@ fn proxy_settings_roundtrip_normalize_and_validate() {
             "proxyApiProtocol": "SOCKS5",
             "proxyAssignmentStrategy": "local_fanout",
             "proxyIncludeDirect": false,
+            "clashProxyMaxPorts": 5,
             "queueConcurrencyLimit": -3,
             "h2ConnectionsPerSourceIp": 0,
             "refreshIntervalMinCount": 5,
@@ -367,6 +369,7 @@ fn proxy_settings_roundtrip_normalize_and_validate() {
     assert_eq!(v["proxyApiProtocol"], "socks5");
     assert_eq!(v["proxyAssignmentStrategy"], "local_fanout");
     assert_eq!(v["proxyIncludeDirect"], false);
+    assert_eq!(v["clashProxyMaxPorts"], 5);
     assert_eq!(v["queueConcurrencyLimit"], 0);
     assert_eq!(v["h2ConnectionsPerSourceIp"], 1);
     assert_eq!(v["refreshIntervalMinCount"], 5);
@@ -375,6 +378,15 @@ fn proxy_settings_roundtrip_normalize_and_validate() {
     let g = api.call("GET", "/api/settings", None).1;
     assert_eq!(g["https_proxy"], v["https_proxy"]);
     assert_eq!(g["proxyIncludeDirect"], false);
+    assert_eq!(g["clashProxyMaxPorts"], 5);
+
+    let (st, clamped) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"clashProxyMaxPorts": 0})),
+    );
+    assert_eq!(st, StatusCode::OK, "{clamped}");
+    assert_eq!(clamped["clashProxyMaxPorts"], 1);
 
     let (st, e) = api.call(
         "PUT",
@@ -392,6 +404,12 @@ fn proxy_settings_roundtrip_normalize_and_validate() {
         "PUT",
         "/api/settings",
         Some(json!({"queueConcurrencyLimit": "abc"})),
+    );
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = api.call(
+        "PUT",
+        "/api/settings",
+        Some(json!({"clashProxyMaxPorts": "abc"})),
     );
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
@@ -545,6 +563,7 @@ fn draft_task_selects_account_edits_exports_and_deletes() {
     assert_eq!(created["task"]["account_name"], "alpha");
     assert_eq!(created["task"]["project_name"], "BW");
     assert_eq!(created["task"]["buyer"], "张三");
+    assert_eq!(created["task"]["use_clash_proxy"], false);
 
     let mut task = Value::Null;
     for _ in 0..100 {
@@ -567,11 +586,26 @@ fn draft_task_selects_account_edits_exports_and_deletes() {
     let mut edited = draft.clone();
     edited["buyer"] = json!("李四");
     edited["interval_ms"] = json!(150);
-    let (st, updated) = api.call("PUT", &format!("/api/tasks/{id}"), Some(edited.clone()));
-    assert_eq!(st, StatusCode::OK, "{updated}");
-    assert_eq!(updated["status"], "idle");
-    assert_eq!(updated["buyer"], "李四");
-    assert_eq!(updated["interval_ms"], 150);
+    // Offline tests force no Clash config, so enabling the toggle fails validation
+    // instead of spawning/using a host Clash installation.
+    edited["use_clash_proxy"] = json!(true);
+    let (st, e) = api.call("PUT", &format!("/api/tasks/{id}"), Some(edited.clone()));
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{e}");
+    assert!(
+        e["error"].as_str().unwrap().contains("未检测到 Clash/Mihomo 配置"),
+        "{e}"
+    );
+    assert_eq!(api.call("GET", "/api/tasks", None).1[0]["use_clash_proxy"], false);
+    assert_eq!(api.call("GET", "/api/tasks", None).1[0]["buyer"], "张三");
+
+    edited["use_clash_proxy"] = json!(false);
+    let (st, disabled) = api.call("PUT", &format!("/api/tasks/{id}"), Some(edited));
+    assert_eq!(st, StatusCode::OK, "{disabled}");
+    assert_eq!(disabled["status"], "idle");
+    assert_eq!(disabled["buyer"], "李四");
+    assert_eq!(disabled["interval_ms"], 150);
+    assert_eq!(disabled["use_clash_proxy"], false);
+    assert_eq!(disabled["clash_proxy_url"], Value::Null);
 
     let (st, started) = api.call("POST", &format!("/api/tasks/{id}/start"), None);
     assert_eq!(st, StatusCode::OK, "{started}");
@@ -696,6 +730,39 @@ fn draft_task_validates_selection_and_start_time() {
     draft["ticket_index"] = json!(99);
     let (st, _) = api.call("POST", "/api/tasks", Some(draft));
     assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn draft_task_clash_enable_fails_cleanly_without_clash_config() {
+    let (_s, api) = setup("draft-clash-offline");
+    api.call(
+        "POST",
+        "/api/auth/cookies",
+        Some(json!({"cookies": "SESSDATA=sess; bili_jct=csrf"})),
+    );
+    let (st, _) = api.call("GET", "/api/project?input=77&uid=10001", None);
+    assert_eq!(st, StatusCode::OK);
+    let draft = json!({
+        "account_uid": "10001",
+        "project_input": "77",
+        "project_id": 77,
+        "ticket_index": 0,
+        "buyer_indices": [0],
+        "address_index": 0,
+        "buyer": "张三",
+        "tel": "1",
+        "time_start": "",
+        "interval_ms": 5,
+        "notify": false,
+        "use_clash_proxy": true
+    });
+    let (st, e) = api.call("POST", "/api/tasks", Some(draft));
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{e}");
+    assert!(
+        e["error"].as_str().unwrap().contains("未检测到 Clash/Mihomo 配置"),
+        "{e}"
+    );
+    assert_eq!(api.call("GET", "/api/tasks", None).1, json!([]));
 }
 
 #[test]

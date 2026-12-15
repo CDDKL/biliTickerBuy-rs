@@ -1,10 +1,11 @@
 //! Blocking HTTP client for Bilibili endpoints (port of `util/request/BiliRequest.py`).
 //! All hosts are configurable via [`Endpoints`] so tests can point at a local mock.
 mod h2;
+pub mod ja3;
 pub use h2::{
-    local_fanout_h2_factory, normalize_fanout_sources, FanoutH2Client, H2ClientConfig,
-    H2ClientFactory, H2Error, H2ErrorKind, H2Response, SourceAddress, AbstractH2Client,
-    UreqH2Client,
+    default_ja3_h2_factory, local_fanout_h2_factory, normalize_fanout_sources, FanoutH2Client,
+    H2ClientConfig, H2ClientFactory, H2Error, H2ErrorKind, H2Response, Ja3H2Client,
+    SourceAddress, AbstractH2Client, UreqH2Client,
 };
 pub use h2::transport::{
     default_factory as default_h2_connection_factory, DefaultH2Connection, H2Connection,
@@ -251,9 +252,9 @@ impl BiliClient {
                 "application/x-www-form-urlencoded".into(),
             ),
         ];
-        let h2_factory: H2ClientFactory = options.h2_client_factory.unwrap_or_else(|| {
-            Arc::new(|cfg| Ok(Arc::new(UreqH2Client::new(cfg)?)))
-        });
+        let h2_factory: H2ClientFactory = options
+            .h2_client_factory
+            .unwrap_or_else(default_ja3_h2_factory);
         Ok(Self {
             endpoints,
             connect_timeout: options.connect_timeout,

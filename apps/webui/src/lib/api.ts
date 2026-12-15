@@ -106,6 +106,8 @@ export interface TaskInfo {
   max_rounds: number | null;
   notify: boolean;
   prearm: boolean;
+  use_clash_proxy: boolean;
+  clash_proxy_url?: string | null;
   created_at: number;
   updated_at: number;
   status: TaskStatus;
@@ -127,6 +129,7 @@ export interface TaskDraft {
   max_rounds?: number;
   notify: boolean;
   prearm: boolean;
+  use_clash_proxy: boolean;
 }
 export interface StartOptions {
   configs: string[];

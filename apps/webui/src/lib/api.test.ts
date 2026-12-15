@@ -54,6 +54,7 @@ describe("api client", () => {
       retry_limit: 20,
       notify: true,
       prearm: true,
+      use_clash_proxy: false,
     };
     await api.project("77", undefined, "10001");
     await api.createTask(draft);

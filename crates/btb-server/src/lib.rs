@@ -12,15 +12,18 @@ use bili_notify::{NotifierConfig, NotifierManager, NotifyEndpoints};
 use bili_project::{PurchaseContext, Selection};
 use bili_purchase::flow::{BuyOptions, BuyOutcome, Buyer, TimeUtilClock};
 use bili_purchase::throttle::SharedLimiter;
-use bili_proxy::{build_task_proxy_list, fetch_proxy_api, mask_proxy_api_url, ProxyTester};
+use bili_proxy::{
+    build_task_proxy_list, fetch_proxy_api, mask_proxy_api_url, ClashManager, ProxyTester,
+    DEFAULT_MAX_CLASH_PROXY_PORTS,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path as StdPath, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Mutex as AsyncMutex};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
@@ -36,10 +39,15 @@ pub struct ServerConfig {
     pub releases_url: String,
     /// Empty = skip NTP (offline tests).
     pub ntp_servers: Vec<String>,
+    /// Explicit Clash config path override; `None` uses env/platform discovery.
+    pub clash_config_override: Option<PathBuf>,
+    /// Explicit Mihomo binary override; `None` uses env/platform discovery.
+    pub clash_binary_override: Option<PathBuf>,
 }
 
 impl ServerConfig {
     pub fn offline(base: &str, data_dir: PathBuf) -> Self {
+        let missing_clash = data_dir.join("__offline_no_clash__.yaml");
         Self {
             data_dir,
             web_dist: None,
@@ -47,6 +55,8 @@ impl ServerConfig {
             notify_endpoints: NotifyEndpoints::all(base),
             releases_url: format!("{}/repos/releases", base.trim_end_matches('/')),
             ntp_servers: vec![],
+            clash_config_override: Some(missing_clash),
+            clash_binary_override: None,
         }
     }
     /// `BTB_DATA_DIR`, `BTB_WEB_DIST`, `BTB_{SHOW,PASSPORT,API,MALL}_BASE`, `BTB_NOTIFY_BASE`,
@@ -76,6 +86,8 @@ impl ServerConfig {
                     .map(|s| s.to_string())
                     .collect(),
             },
+            clash_config_override: None,
+            clash_binary_override: None,
         }
     }
 }
@@ -126,6 +138,10 @@ struct TaskEntry {
     notify: bool,
     #[serde(default = "yes")]
     prearm: bool,
+    #[serde(default)]
+    use_clash_proxy: bool,
+    #[serde(default)]
+    clash_proxy_url: Option<String>,
     #[serde(default)]
     created_at: u64,
     #[serde(default)]
@@ -190,6 +206,9 @@ pub struct Inner {
     task_seq: AtomicU64,
     contexts: Mutex<BTreeMap<(String, i64), PurchaseContext>>,
     time: Mutex<bili_time::TimeUtil>,
+    clash: ClashManager,
+    /// Serializes Clash node allocation so concurrent tasks pick distinct least-used nodes.
+    clash_assign: AsyncMutex<()>,
 }
 
 #[derive(Clone)]
@@ -204,6 +223,15 @@ impl AppState {
         let max_id = tasks.keys().copied().max().unwrap_or(0);
         let mut time = bili_time::TimeUtil::new(&cfg.endpoints.show);
         time.ntp_servers = cfg.ntp_servers.clone();
+        let clash = if cfg.clash_config_override.is_some() || cfg.clash_binary_override.is_some() {
+            ClashManager::with_executables(
+                cfg.data_dir.join("clash-aux"),
+                cfg.clash_config_override.clone(),
+                cfg.clash_binary_override.clone(),
+            )
+        } else {
+            ClashManager::new(cfg.data_dir.join("clash-aux"))
+        };
         Ok(Self(Arc::new(Inner {
             cookies,
             settings,
@@ -214,6 +242,8 @@ impl AppState {
             task_seq: AtomicU64::new(max_id),
             contexts: Default::default(),
             time: Mutex::new(time),
+            clash,
+            clash_assign: AsyncMutex::new(()),
             cfg,
         })))
     }
@@ -602,6 +632,8 @@ struct StartBody {
     notify: bool,
     #[serde(default = "yes")]
     prearm: bool,
+    #[serde(default)]
+    use_clash_proxy: Option<bool>,
     /// New task draft fields (merged add-task modal).
     #[serde(default)]
     account_uid: Option<String>,
@@ -658,6 +690,7 @@ struct RunParams {
     max_rounds: Option<usize>,
     notify: bool,
     prearm: bool,
+    use_clash_proxy: bool,
 }
 
 /// Validates the optional Beijing start time (`YYYY-MM-DD HH:MM:SS`).
@@ -681,8 +714,175 @@ fn effective_task_proxies(s: &AppState) -> Result<Vec<String>, ApiError> {
     Ok(proxies)
 }
 
+/// Reads the configured maximum number of Clash proxy listeners (1..=64).
+fn clash_proxy_max_ports(s: &AppState) -> usize {
+    let value = misc_i64(s, "clashProxyMaxPorts");
+    if value <= 0 {
+        DEFAULT_MAX_CLASH_PROXY_PORTS
+    } else {
+        value.clamp(1, 64) as usize
+    }
+}
+
+/// Picks a healthy Clash node listener for one account's task, normalizes any
+/// stale saved Clash assignments to the capped pool, and returns the persisted
+/// listener URL plus a single-item proxy list.
+fn pick_clash_proxy(
+    s: &AppState,
+    account_uid: &str,
+    exclude_task_id: Option<u64>,
+    existing_url: Option<&str>,
+) -> Result<(String, Vec<String>), ApiError> {
+    let max_ports = clash_proxy_max_ports(s);
+    let pool = s
+        .0
+        .clash
+        .proxy_pool_with_limit(max_ports)
+        .map_err(|e| bad(e.to_string()))?;
+    let mut tasks = s.0.tasks.lock().unwrap();
+    normalize_saved_clash_assignments(&mut tasks, &pool, max_ports, exclude_task_id);
+    select_clash_proxy(
+        &pool,
+        &tasks,
+        max_ports,
+        account_uid,
+        exclude_task_id,
+        existing_url,
+    )
+    .map_err(bad)
+}
+
+/// Reassigns saved Clash tasks whose listener URLs fall outside the capped
+/// pool or conflict with their account mapping. Active tasks are processed
+/// first so running/queued tasks keep their existing in-cap URLs.
+fn normalize_saved_clash_assignments(
+    tasks: &mut BTreeMap<u64, TaskEntry>,
+    pool: &[String],
+    max_ports: usize,
+    exclude_task_id: Option<u64>,
+) {
+    let capped = &pool[..pool.len().min(max_ports.max(1))];
+    if capped.is_empty() {
+        return;
+    }
+    let mut ids: Vec<u64> = tasks
+        .values()
+        .filter(|task| task.use_clash_proxy && Some(task.id) != exclude_task_id)
+        .map(|task| task.id)
+        .collect();
+    ids.sort_by_key(|id| {
+        let task = &tasks[id];
+        let active = matches!(task.status.as_str(), "running" | "queued");
+        (if active { 0 } else { 1 }, *id)
+    });
+    for id in ids {
+        let Some(mut task) = tasks.remove(&id) else {
+            continue;
+        };
+        if let Ok((url, _)) = select_clash_proxy(
+            pool,
+            tasks,
+            max_ports,
+            &task.account_uid,
+            Some(id),
+            task.clash_proxy_url.as_deref(),
+        ) {
+            if task.clash_proxy_url.as_deref() != Some(url.as_str()) {
+                task.clash_proxy_url = Some(url);
+                task.updated_at = now_ms();
+            }
+        }
+        tasks.insert(id, task);
+    }
+}
+
+/// Selects a healthy Clash listener URL within the `max_ports` cap. Accounts
+/// keep a deterministic sticky listener port; when there are more accounts or
+/// tasks than ports, the least-used port (preferring ones with no active task,
+/// then fewer distinct accounts, then fewer total tasks, then pool order) is
+/// reused. `existing_url` is retained when still healthy, in-cap, and either
+/// assigned to the same account or unused by other Clash tasks.
+fn select_clash_proxy(
+    pool: &[String],
+    tasks: &BTreeMap<u64, TaskEntry>,
+    max_ports: usize,
+    account_uid: &str,
+    exclude_task_id: Option<u64>,
+    existing_url: Option<&str>,
+) -> Result<(String, Vec<String>), &'static str> {
+    let capped = &pool[..pool.len().min(max_ports.max(1))];
+    if capped.is_empty() {
+        return Err("Clash 节点均不可用（无法连接 B 站），请检查节点或订阅");
+    }
+    let mut total = vec![0usize; capped.len()];
+    let mut active = vec![0usize; capped.len()];
+    let mut distinct_accounts: Vec<HashSet<&str>> = vec![HashSet::new(); capped.len()];
+    let mut own_account_usage = vec![0usize; capped.len()];
+    let account_uid = account_uid.trim();
+    for task in tasks.values() {
+        if !task.use_clash_proxy || Some(task.id) == exclude_task_id {
+            continue;
+        }
+        let Some(url) = task.clash_proxy_url.as_deref() else {
+            continue;
+        };
+        let Some(index) = capped.iter().position(|candidate| candidate == url) else {
+            continue;
+        };
+        total[index] += 1;
+        if matches!(task.status.as_str(), "running" | "queued") {
+            active[index] += 1;
+        }
+        let task_uid = task.account_uid.trim();
+        if !task_uid.is_empty() {
+            distinct_accounts[index].insert(task_uid);
+            if task_uid == account_uid {
+                own_account_usage[index] += 1;
+            }
+        }
+    }
+    let existing_index = existing_url.and_then(|url| {
+        capped
+            .iter()
+            .position(|candidate| candidate.as_str() == url)
+    });
+    if !account_uid.is_empty() {
+        let max_own = own_account_usage.iter().copied().max().unwrap_or(0);
+        if max_own > 0 {
+            let index = existing_index
+                .filter(|&index| own_account_usage[index] == max_own)
+                .unwrap_or_else(|| {
+                    own_account_usage
+                        .iter()
+                        .position(|&count| count == max_own)
+                        .expect("non-zero own usage exists")
+                });
+            let chosen = capped[index].clone();
+            return Ok((chosen.clone(), vec![chosen]));
+        }
+    }
+    if let Some(index) = existing_index {
+        if total[index] == 0 {
+            let chosen = capped[index].clone();
+            return Ok((chosen.clone(), vec![chosen]));
+        }
+    }
+    let index = (0..capped.len())
+        .min_by_key(|&index| {
+            (
+                active[index],
+                distinct_accounts[index].len(),
+                total[index],
+                index,
+            )
+        })
+        .expect("capped pool is non-empty");
+    let chosen = capped[index].clone();
+    Ok((chosen.clone(), vec![chosen]))
+}
+
 /// Resolves request interval/retry overrides against saved settings defaults.
-fn resolve_run_params(s: &AppState, b: &StartBody) -> RunParams {
+fn resolve_run_params(s: &AppState, b: &StartBody, use_clash_proxy: bool) -> RunParams {
     RunParams {
         time_start: b.time_start.trim().to_string(),
         interval_ms: b
@@ -696,6 +896,7 @@ fn resolve_run_params(s: &AppState, b: &StartBody) -> RunParams {
         max_rounds: b.max_rounds,
         notify: b.notify,
         prearm: b.prearm,
+        use_clash_proxy,
     }
 }
 
@@ -908,6 +1109,8 @@ fn legacy_task_record(name: &str, cfg: &Value, params: &RunParams) -> TaskEntry 
         max_rounds: params.max_rounds,
         notify: params.notify,
         prearm: params.prearm,
+        use_clash_proxy: false,
+        clash_proxy_url: None,
         created_at: now,
         updated_at: now,
         status: String::new(),
@@ -1027,7 +1230,6 @@ fn spawn_task_runs(
 /// Creates a persisted task from the add/edit modal draft, writes its config, and starts it.
 async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
     validate_start_time(&b.time_start)?;
-    let task_proxies = effective_task_proxies(&s)?;
     let selection = b
         .selection()
         .ok_or_else(|| bad("请先查询活动并选择票档、购票人和收货地址"))?;
@@ -1049,6 +1251,21 @@ async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
         .get(&(uid.clone(), project_id))
         .cloned()
         .ok_or_else(|| bad("请先查询活动"))?;
+    let params = resolve_run_params(&s, &b, b.use_clash_proxy.unwrap_or(false));
+    let clash_guard = if params.use_clash_proxy {
+        Some(s.0.clash_assign.lock().await)
+    } else {
+        None
+    };
+    let (clash_proxy_url, task_proxies) = if params.use_clash_proxy {
+        let s_for_clash = s.clone();
+        let uid_for_clash = uid.clone();
+        let (url, proxies) =
+            blocking(move || pick_clash_proxy(&s_for_clash, &uid_for_clash, None, None)).await?;
+        (Some(url), proxies)
+    } else {
+        (None, effective_task_proxies(&s)?)
+    };
     let cfg = bili_project::build_ticket_config(&ctx, &selection, &account.cookies).map_err(bad)?;
     let ticket = ctx
         .ticket_options
@@ -1056,7 +1273,6 @@ async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
         .cloned()
         .unwrap_or(Value::Null);
     let name = write_new_config(&s, &cfg).map_err(upstream)?;
-    let params = resolve_run_params(&s, &b);
     let now = now_ms();
     let record = TaskEntry {
         id: 0,
@@ -1085,6 +1301,8 @@ async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
         max_rounds: params.max_rounds,
         notify: params.notify,
         prearm: params.prearm,
+        use_clash_proxy: params.use_clash_proxy,
+        clash_proxy_url,
         created_at: now,
         updated_at: now,
         status: String::new(),
@@ -1093,6 +1311,7 @@ async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
     };
     let status = initial_task_status(&s);
     let (entry, running) = register_task_entry(&s, record, status);
+    drop(clash_guard);
     persist_tasks(&s).map_err(upstream)?;
     let settings = TaskSettings::load(&s);
     spawn_task_runs(
@@ -1121,7 +1340,7 @@ async fn start_tasks(State(s): State<AppState>, Json(b): Json<StartBody>) -> Api
     validate_start_time(&b.time_start)?;
     let task_proxies = effective_task_proxies(&s)?;
     let settings = TaskSettings::load(&s);
-    let params = resolve_run_params(&s, &b);
+    let params = resolve_run_params(&s, &b, false);
     let status = initial_task_status(&s);
     let mut ids = vec![];
     let mut items = vec![];
@@ -1178,6 +1397,29 @@ async fn update_task(
         .get(selection.ticket_index)
         .cloned()
         .unwrap_or(Value::Null);
+    let params = resolve_run_params(&s, &b, b.use_clash_proxy.unwrap_or(existing.use_clash_proxy));
+    let clash_guard = if params.use_clash_proxy {
+        Some(s.0.clash_assign.lock().await)
+    } else {
+        None
+    };
+    let clash_proxy_url = if params.use_clash_proxy {
+        let s_for_clash = s.clone();
+        let uid_for_clash = uid.clone();
+        let existing_url = existing.clash_proxy_url.clone();
+        let (url, _) = blocking(move || {
+            pick_clash_proxy(
+                &s_for_clash,
+                &uid_for_clash,
+                Some(id),
+                existing_url.as_deref(),
+            )
+        })
+        .await?;
+        Some(url)
+    } else {
+        None
+    };
     let dir = s.0.cfg.data_dir.join("configs");
     std::fs::create_dir_all(&dir).map_err(upstream)?;
     let base = bili_project::config_file_name(&cfg);
@@ -1204,7 +1446,6 @@ async fn update_task(
         }
         new_name
     };
-    let params = resolve_run_params(&s, &b);
     let updated = {
         let mut tasks = s.0.tasks.lock().unwrap();
         let t = tasks
@@ -1238,11 +1479,14 @@ async fn update_task(
         if let Some(old) = t.running.take() {
             old.store(false, Ordering::SeqCst);
         }
+        t.use_clash_proxy = params.use_clash_proxy;
+        t.clash_proxy_url = clash_proxy_url;
         t.status = "idle".into();
         t.result = None;
         t.updated_at = now_ms();
         t.clone()
     };
+    drop(clash_guard);
     persist_tasks(&s).map_err(upstream)?;
     Ok(Json(task_card(&updated)))
 }
@@ -1262,7 +1506,28 @@ async fn start_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult
     }
     let cfg = load_config(&s, &existing.name)?;
     validate_start_time(&existing.time_start)?;
-    let task_proxies = effective_task_proxies(&s)?;
+    let clash_guard = if existing.use_clash_proxy {
+        Some(s.0.clash_assign.lock().await)
+    } else {
+        None
+    };
+    let (clash_proxy_url, task_proxies) = if existing.use_clash_proxy {
+        let s_for_clash = s.clone();
+        let uid_for_clash = existing.account_uid.clone();
+        let existing_url = existing.clash_proxy_url.clone();
+        let (url, proxies) = blocking(move || {
+            pick_clash_proxy(
+                &s_for_clash,
+                &uid_for_clash,
+                Some(id),
+                existing_url.as_deref(),
+            )
+        })
+        .await?;
+        (Some(url), proxies)
+    } else {
+        (None, effective_task_proxies(&s)?)
+    };
     let params = RunParams {
         time_start: existing.time_start.clone(),
         interval_ms: existing.interval_ms.max(1),
@@ -1270,6 +1535,7 @@ async fn start_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult
         max_rounds: existing.max_rounds,
         notify: existing.notify,
         prearm: existing.prearm,
+        use_clash_proxy: existing.use_clash_proxy,
     };
     let status = initial_task_status(&s);
     let running = Arc::new(AtomicBool::new(true));
@@ -1280,10 +1546,12 @@ async fn start_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult
             .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
         t.status = status.into();
         t.result = None;
+        t.clash_proxy_url = clash_proxy_url;
         t.running = Some(running.clone());
         t.updated_at = now_ms();
         t.clone()
     };
+    drop(clash_guard);
     persist_tasks(&s).map_err(upstream)?;
     let settings = TaskSettings::load(&s);
     spawn_task_runs(
@@ -1560,6 +1828,7 @@ const MISC_DEFAULTS: &[(&str, &str)] = &[
     ("proxyApiProtocol", "auto"),
     ("proxyAssignmentStrategy", "balanced"),
     ("proxyIncludeDirect", "true"),
+    ("clashProxyMaxPorts", "3"),
     ("queueConcurrencyLimit", "0"),
     ("h2ConnectionsPerSourceIp", "3"),
     ("createRequestProxyStrategy", "standard"),
@@ -1687,6 +1956,7 @@ fn validate_misc_setting(key: &str, value: &Value) -> Result<Value, ApiError> {
         "h2ConnectionsPerSourceIp" | "proxyMaxConsecutiveFailures" | "proxyCooldownSeconds"
         | "proxyBackoffMaxSeconds" | "requestInterval" | "createRetryLimit"
         | "createRequestBatchSize" | "buyPageTimeoutSeconds" => Ok(json!(int_value()?.max(1))),
+        "clashProxyMaxPorts" => Ok(json!(int_value()?.clamp(1, 64))),
         _ => Err(bad(format!("未知设置项：{key}"))),
     }
 }
@@ -1978,4 +2248,241 @@ async fn time_sync(State(s): State<AppState>) -> ApiResult {
         Ok(Json(out))
     })
     .await
+}
+
+#[cfg(test)]
+mod clash_selection_tests {
+    use super::*;
+
+    /// Builds a minimal persisted task used to exercise Clash node allocation.
+    fn clash_task_full(
+        id: u64,
+        account_uid: &str,
+        status: &str,
+        use_clash_proxy: bool,
+        url: Option<&str>,
+    ) -> TaskEntry {
+        TaskEntry {
+            id,
+            name: format!("task-{id}"),
+            account_uid: account_uid.to_string(),
+            account_name: account_uid.to_string(),
+            project_input: String::new(),
+            date: None,
+            project_id: 0,
+            project_url: String::new(),
+            project_name: String::new(),
+            ticket_display: String::new(),
+            sale_start: String::new(),
+            ticket_index: 0,
+            buyer_indices: Vec::new(),
+            address_index: 0,
+            buyer: String::new(),
+            tel: String::new(),
+            time_start: String::new(),
+            interval_ms: 0,
+            retry_limit: 0,
+            max_rounds: None,
+            notify: false,
+            prearm: false,
+            use_clash_proxy,
+            clash_proxy_url: url.map(str::to_string),
+            created_at: 0,
+            updated_at: 0,
+            status: status.into(),
+            result: None,
+            running: None,
+        }
+    }
+
+    /// Builds an idle/empty-account Clash task fixture.
+    fn clash_task(id: u64, use_clash_proxy: bool, url: Option<&str>) -> TaskEntry {
+        clash_task_full(id, "", "idle", use_clash_proxy, url)
+    }
+
+    /// Returns a three-listener test pool ordered deterministically.
+    fn three_port_pool() -> Vec<String> {
+        vec![
+            "http://127.0.0.1:1001".to_string(),
+            "http://127.0.0.1:1002".to_string(),
+            "http://127.0.0.1:1003".to_string(),
+        ]
+    }
+
+    /// Verifies new tasks pick the least-used healthy Clash listener URL.
+    #[test]
+    fn select_clash_proxy_prefers_least_used_node() {
+        let pool = three_port_pool();
+        let mut tasks = BTreeMap::new();
+        tasks.insert(1, clash_task(1, true, Some("http://127.0.0.1:1001")));
+        tasks.insert(2, clash_task(2, false, Some("http://127.0.0.1:1002")));
+        tasks.insert(3, clash_task(3, true, None));
+        let (url, proxies) = select_clash_proxy(&pool, &tasks, 3, "", None, None).unwrap();
+        assert_eq!(url, "http://127.0.0.1:1002");
+        assert_eq!(proxies, vec!["http://127.0.0.1:1002"]);
+    }
+
+    /// Verifies restarting a task keeps its own healthy node when still free.
+    #[test]
+    fn select_clash_proxy_keeps_existing_unused_url() {
+        let pool = three_port_pool();
+        let mut tasks = BTreeMap::new();
+        tasks.insert(1, clash_task(1, true, Some("http://127.0.0.1:1001")));
+        let (url, _) = select_clash_proxy(
+            &pool,
+            &tasks,
+            3,
+            "",
+            Some(1),
+            Some("http://127.0.0.1:1001"),
+        )
+        .unwrap();
+        assert_eq!(url, "http://127.0.0.1:1001");
+    }
+
+    /// Verifies a stored URL conflicting with another task or missing from the
+    /// healthy pool falls back to the least-used healthy node.
+    #[test]
+    fn select_clash_proxy_replaces_conflicting_or_stale_url() {
+        let pool = three_port_pool();
+        let mut tasks = BTreeMap::new();
+        tasks.insert(1, clash_task(1, true, Some("http://127.0.0.1:1001")));
+        tasks.insert(2, clash_task(2, true, Some("http://127.0.0.1:1001")));
+        let (url, _) = select_clash_proxy(
+            &pool,
+            &tasks,
+            3,
+            "",
+            Some(1),
+            Some("http://127.0.0.1:1001"),
+        )
+        .unwrap();
+        assert_eq!(url, "http://127.0.0.1:1002");
+        let (stale, _) = select_clash_proxy(
+            &pool,
+            &tasks,
+            3,
+            "",
+            Some(1),
+            Some("http://127.0.0.1:9"),
+        )
+        .unwrap();
+        assert_eq!(stale, "http://127.0.0.1:1002");
+    }
+
+    /// Verifies distinct accounts receive distinct listeners in deterministic order.
+    #[test]
+    fn select_clash_proxy_assigns_distinct_ports_to_accounts() {
+        let pool = three_port_pool();
+        let mut tasks = BTreeMap::new();
+        tasks.insert(
+            1,
+            clash_task_full(1, "A", "running", true, Some("http://127.0.0.1:1001")),
+        );
+        let (b, _) = select_clash_proxy(&pool, &tasks, 3, "B", None, None).unwrap();
+        assert_eq!(b, "http://127.0.0.1:1002");
+        tasks.insert(
+            2,
+            clash_task_full(2, "B", "idle", true, Some("http://127.0.0.1:1002")),
+        );
+        let (c, _) = select_clash_proxy(&pool, &tasks, 3, "C", None, None).unwrap();
+        assert_eq!(c, "http://127.0.0.1:1003");
+    }
+
+    /// Verifies every task of one account sticks to the same listener port.
+    #[test]
+    fn select_clash_proxy_sticks_same_account_to_same_port() {
+        let pool = three_port_pool();
+        let mut tasks = BTreeMap::new();
+        tasks.insert(
+            1,
+            clash_task_full(1, "A", "running", true, Some("http://127.0.0.1:1002")),
+        );
+        tasks.insert(
+            2,
+            clash_task_full(2, "B", "running", true, Some("http://127.0.0.1:1001")),
+        );
+        let (url, _) = select_clash_proxy(&pool, &tasks, 3, "A", None, None).unwrap();
+        assert_eq!(url, "http://127.0.0.1:1002");
+    }
+
+    /// Verifies the port cap is enforced and overflow reuses ports least-used
+    /// while preferring listeners without active tasks.
+    #[test]
+    fn select_clash_proxy_enforces_cap_and_reuses_least_used_port() {
+        let pool = vec![
+            "http://127.0.0.1:1001".to_string(),
+            "http://127.0.0.1:1002".to_string(),
+            "http://127.0.0.1:1003".to_string(),
+            "http://127.0.0.1:1004".to_string(),
+        ];
+        let mut tasks = BTreeMap::new();
+        tasks.insert(
+            1,
+            clash_task_full(1, "A", "running", true, Some("http://127.0.0.1:1001")),
+        );
+        tasks.insert(
+            2,
+            clash_task_full(2, "B", "idle", true, Some("http://127.0.0.1:1002")),
+        );
+        let (c, _) = select_clash_proxy(&pool, &tasks, 2, "C", None, None).unwrap();
+        assert_eq!(c, "http://127.0.0.1:1002");
+        // Existing URLs beyond the cap are never retained.
+        let (outside, _) = select_clash_proxy(&pool, &tasks, 2, "A", None, Some("http://127.0.0.1:1004"))
+            .unwrap();
+        assert_eq!(outside, "http://127.0.0.1:1001");
+        // With all ports active, tie-break by pool order is deterministic.
+        let mut active = BTreeMap::new();
+        active.insert(
+            1,
+            clash_task_full(1, "A", "running", true, Some("http://127.0.0.1:1001")),
+        );
+        active.insert(
+            2,
+            clash_task_full(2, "B", "running", true, Some("http://127.0.0.1:1002")),
+        );
+        let (overflow, _) = select_clash_proxy(&pool, &active, 2, "C", None, None).unwrap();
+        assert_eq!(overflow, "http://127.0.0.1:1001");
+    }
+
+    /// Verifies saved tasks are normalized into the capped pool and keep one
+    /// listener per account while active tasks retain their in-cap port.
+    #[test]
+    fn normalize_saved_clash_assignments_respects_cap_and_account_mapping() {
+        let pool = three_port_pool();
+        let mut tasks = BTreeMap::new();
+        tasks.insert(
+            1,
+            clash_task_full(1, "A", "running", true, Some("http://127.0.0.1:9999")),
+        );
+        tasks.insert(
+            2,
+            clash_task_full(2, "A", "idle", true, Some("http://127.0.0.1:1002")),
+        );
+        tasks.insert(
+            3,
+            clash_task_full(3, "B", "idle", true, Some("http://127.0.0.1:1003")),
+        );
+        tasks.insert(
+            4,
+            clash_task_full(4, "C", "running", true, Some("http://127.0.0.1:1004")),
+        );
+        normalize_saved_clash_assignments(&mut tasks, &pool, 2, None);
+        let a1 = tasks[&1].clash_proxy_url.as_deref().unwrap();
+        let a2 = tasks[&2].clash_proxy_url.as_deref().unwrap();
+        let c = tasks[&4].clash_proxy_url.as_deref().unwrap();
+        assert_eq!(a1, a2);
+        assert!(a1 == "http://127.0.0.1:1001" || a1 == "http://127.0.0.1:1002");
+        assert!(c == "http://127.0.0.1:1001" || c == "http://127.0.0.1:1002");
+        let b = tasks[&3].clash_proxy_url.as_deref().unwrap();
+        assert!(b == "http://127.0.0.1:1001" || b == "http://127.0.0.1:1002");
+    }
+
+    /// Verifies an empty healthy pool reports a user-facing allocation error.
+    #[test]
+    fn select_clash_proxy_rejects_empty_pool() {
+        let tasks = BTreeMap::new();
+        let error = select_clash_proxy(&[], &tasks, 3, "", None, None).unwrap_err();
+        assert!(error.contains("Clash 节点均不可用"), "{error}");
+    }
 }

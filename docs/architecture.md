@@ -25,16 +25,16 @@ Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili
 | Crate | Responsibility |
 |---|---|
 | `bili-core` | Shared error type, 会员购 error-code table and message formatting |
-| `bili-http` | Blocking HTTP client (`ureq`) with configurable base URLs (`Endpoints`), cookie header, 429/non-JSON classification; abstract H2 client with one-shot protocol/timeout recovery, local fan-out createV2 client (real `rustls`+`h2` transport), proxy pool rotation/health and 100001 callback |
+| `bili-http` | Blocking HTTP client (`ureq`) with configurable base URLs (`Endpoints`), cookie header, 429/non-JSON classification; abstract H2 client with one-shot protocol/timeout recovery, local fan-out createV2 client (JA3 TLS 1.3 + `h2` transport), proxy pool rotation/health and 100001 callback |
 | `bili-time` | NTP sync (`rsntp`), bili `Date` header check, calibrated clocks (`TimeUtil`) |
 | `bili-auth` | QR login, nav user info, multi-account `CookieManager`, TinyDB-format `KvStore` (`cookies.json`/`config.json`) |
 | `bili-purchase` | ctoken generation, pre-arm, wait/page gate, prepare → createV2 loop, periodic project re-check scheduler, throttling (`governor` token bucket + backoff), payment info, multi-account planning |
 | `bili-notify` | Push channels (Bark, ServerChan, PushPlus, Ntfy, MeoW, Telegram) with sync retry and background resend |
 | `bili-update` | GitHub release selection (PEP 440 via `pep440_rs`) |
 | `bili-project` | Project/ticket/buyer/address lookup (`getV2`, `infoByDate`, link-goods guests, new mall `items_detail` normalization), ticket-config generation, buyer-identity preview |
-| `btb-server` | axum local API for the Web UI: auth/QR/cookies/accounts, account-scoped project lookup + config generation, persistent task records (`tasks.json`) with per-task account/ticket/buyer/start-time parameters, task runner (threads, shared limiter, balanced/queue/local_fanout proxy assignment), edit/start/stop/delete/export-config endpoints, SSE live logs, notify/proxy settings, proxy connectivity test + provider fetch, update check against `CDDKL/biliTickerBuy-rs` releases, time sync; serves `apps/webui/dist`, or the bundled `web/` directory next to the binary when `BTB_WEB_DIST` is unset |
+| `btb-server` | axum local API for the Web UI: auth/QR/cookies/accounts, account-scoped project lookup + config generation, persistent task records (`tasks.json`) with per-task account/ticket/buyer/start-time parameters plus the per-task Clash-proxy toggle, task runner (threads, shared limiter, balanced/queue/local_fanout proxy assignment; Clash-enabled accounts stick to distinct listener ports capped by configurable `clashProxyMaxPorts`, default 3), edit/start/stop/delete/export-config endpoints, SSE live logs, notify/proxy settings, proxy connectivity test + provider fetch, update check against `CDDKL/biliTickerBuy-rs` releases, time sync; serves `apps/webui/dist`, or the bundled `web/` directory next to the binary when `BTB_WEB_DIST` is unset |
 | `bili-config` | Ticket config JSON model (generation from selection pending) |
-| `bili-proxy` | Proxy list parsing/rotation, provider API detection/fetch/parsing, connectivity testing with exit IP, cooldown/backoff state, per-task proxy list builders |
+| `bili-proxy` | Proxy list parsing/rotation, provider API detection/fetch/parsing, connectivity testing with exit IP, cooldown/backoff state, per-task proxy list builders; built-in Clash/Mihomo discovery (config parsing with a configurable listener cap, isolated auxiliary core with one loopback HTTP listener per node, Bilibili health probe and unique exit-IP pool) |
 | `bili-testkit` | Dev-only blocking adapter over `wiremock` for loopback e2e tests; `btb-mock-bilibili` binary (scripted fake Bilibili) for browser e2e |
 | `btb-cli` | `btb` binary (currently `errcode`, `--version`) |
 
@@ -42,7 +42,7 @@ Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili
 
 | Package | Responsibility |
 |---|---|
-| `apps/webui` | Vue 3 + TypeScript SPA. Tabs: 抢票任务 (no current-account display or account switching; the “已登录 X 个账号” control and contact-phone field sit side by side at the top as sibling form fields with matching layout, the account control opens the account-list dialog; time source and refresh-list buttons sit in a toolbar directly above the task list; “添加任务” entry sits in the task list — centered in the empty state or as a trailing add tile in the grid; “添加账号” dialog with a compact logged-in account list (`name(uid)`), QR code + cookie import and auth-state polling while open, all dialogs using UModal’s built-in top-right close button + “添加任务” modal with account selection, project query, ticket/buyers/address, start time and buy parameters + task cards with edit/start/stop/export/delete menu + click-card live log dialog + localStorage history dropdowns for contact phone, project link, buyer name/phone with default last-used fill and per-entry delete), 日志 (SSE live log, filter/search/follow), 代理设置 (proxy list save/clear/test, provider API save/fetch, assignment strategy + policy settings), 推送设置, 检查更新, 常见问题. Each tab has its own `vue-router` route (`/tasks`, `/log`, `/proxy`, `/settings`, `/update`, `/problems`); `/` and unknown paths redirect to `/tasks`, and all tab components stay mounted so switching tabs does not lose local state. First visit follows `prefers-color-scheme`; the header toggle then switches explicitly between dark and light (`@vueuse/core` `useColorMode`, persisted in `btb-theme`) with no separate system-follow option.
+| `apps/webui` | Vue 3 + TypeScript SPA. Tabs: 抢票任务 (no current-account display or account switching; the “已登录 X 个账号” control and contact-phone field sit side by side at the top as sibling form fields with matching layout, the account control opens the account-list dialog; time source and refresh-list buttons sit in a toolbar directly above the task list; “添加任务” entry sits in the task list — centered in the empty state or as a trailing add tile in the grid; “添加账号” dialog with a compact logged-in account list (`name(uid)`), QR code + cookie import and auth-state polling while open, all dialogs using UModal’s built-in top-right close button + “添加任务” modal with account selection, project query, ticket/buyers/address, start time and buy parameters plus a per-task “use Clash node egress” toggle shown in add/edit with a port-cap hint and non-blocking shared-account/proxy-exit warning alerts + task cards with top-level non-blocking shared-account/proxy-exit warning alerts and edit/start/stop/export/delete menu + click-card live log dialog + localStorage history dropdowns for contact phone, project link, buyer name/phone with default last-used fill and per-entry delete), 日志 (SSE live log, filter/search/follow), 代理设置 (proxy list save/clear/test, provider API save/fetch, assignment strategy + policy settings including `clashProxyMaxPorts`, plus advisory warnings for direct exits, balanced overlaps and fan-out pool sharing), 推送设置, 检查更新, 常见问题. Each tab has its own `vue-router` route (`/tasks`, `/log`, `/proxy`, `/settings`, `/update`, `/problems`); `/` and unknown paths redirect to `/tasks`, and all tab components stay mounted so switching tabs does not lose local state. First visit follows `prefers-color-scheme`; the header toggle then switches explicitly between dark and light (`@vueuse/core` `useColorMode`, persisted in `btb-theme`) with no separate system-follow option. |
 
 Dependency direction: `btb-server` → (`bili-project`, `bili-purchase`, `bili-auth`, `bili-notify`, `bili-proxy`, `bili-update`, `bili-time`); `btb-cli` → `bili-purchase` → (`bili-auth`, `bili-time`, `bili-http`, `bili-core`); `bili-http` → `bili-proxy`; `bili-notify`/`bili-update` → `bili-http`. Nothing depends on `btb-cli`.
 
@@ -64,10 +64,29 @@ don't lose or duplicate lines (the UI also drops `seq` ≤ last seen).
 
 Task flow: the add/edit modal asks `GET /api/project?input=&uid=` so lookup uses the selected
 account's cookies and stores the context per `(uid, project_id)`. Confirming calls
-`POST /api/tasks` with the account uid, project, ticket/buyer/address selection and run
-parameters; the server builds the config with that account's cookies, saves it under
-`<data_dir>/configs/`, appends a persisted task record in `<data_dir>/tasks.json`, and starts the
-task immediately (an optional start time makes the runner wait on the calibrated clock).
+`POST /api/tasks` with the account uid, project, ticket/buyer/address selection, run
+parameters and the `use_clash_proxy` flag; the server builds the config with that account's
+cookies, saves it under `<data_dir>/configs/`, appends a persisted task record in
+`<data_dir>/tasks.json`, and starts the task immediately (an optional start time makes the
+runner wait on the calibrated clock). When `use_clash_proxy` is enabled, the server reads the
+local Clash/Mihomo profile (`BTB_CLASH_CONFIG` or platform defaults), launches an isolated
+auxiliary Mihomo core under `<data_dir>/clash-aux/` (`BTB_CLASH_BIN` or auto-detected binary)
+exposing one loopback HTTP listener per node, probes listeners against Bilibili, deduplicates
+nodes by public exit IP. Listener creation is capped by the `clashProxyMaxPorts` setting
+(default 3, clamped `1..=64`) so the auxiliary core never consumes more upstream node slots
+than configured. Assignment is deterministic and account-sticky: all Clash-enabled tasks for one
+account share that account's listener port; a new account picks the least-used healthy port
+(fewest running/queued tasks first, then fewest distinct accounts, fewer total tasks, then pool
+index). When accounts exceed the cap, the least-used ports are reused deterministically instead
+of creating extra listeners. Saved tasks are normalized to the active pool on pick/start, task
+creation/edit/start writes the chosen URL to `clash_proxy_url` in `tasks.json` (10-minute health
+cache), and a restarted task keeps its account's stored URL when it is still in the active pool.
+Disabling the toggle clears the URL. Disabled tasks keep using the global proxy
+pool/direct settings. The Web UI adds non-blocking Chinese warnings: in 代理设置 for direct
+exits, balanced-assignment overlap and fan-out pool sharing; in 抢票任务 and the add/edit modal
+when different tasks reuse one account (same-account rate-limit warning even with distinct IPs)
+or when simultaneously started tasks may share one proxy exit (Clash port collisions/cap
+overflow, balanced round-robin collisions, fan-out pool sharing, or local direct connection).
 `PUT /api/tasks/{id}` regenerates a stopped task's config and resets it to 待开始,
 `POST /api/tasks/{id}/start` restarts it, `DELETE /api/tasks/{id}` stops and removes the task and
 its config, and `GET /api/tasks/{id}/config` returns the full config (including cookies) only for
@@ -76,7 +95,7 @@ the explicit browser export action. Normal task/config responses never include c
 
 ## Key tech choices
 
-- `ureq` (blocking) keeps the buy loop simple and deterministic; H2 abstraction, recovery and local fan-out createV2 pool are implemented natively (`rustls` + `h2`), while JA3 fingerprinting is not ported.
+- `ureq` (blocking) keeps the buy loop simple and deterministic; H2 abstraction, recovery and local fan-out createV2 pool are implemented natively (`h2`) over a custom JA3/JA4-camouflaged TLS 1.3 transport (`crates/bili-http/src/ja3.rs`, `ring` + `h2`). The default `Ja3H2Client` uses this transport for HTTPS requests to show.bilibili.com and falls back to `ureq` for other hosts/non-HTTPS.
 - `governor` for rate limiting, `rsntp` for NTP, `pep440_rs` for versions, `wiremock` for tests — official/well-maintained crates instead of bespoke code. Custom code: ctoken (Bilibili-specific), backoff policy (a few lines), wiremock blocking adapter (sequenced responses + request recording for sync tests).
 - Web: `axum` + `tower-http` (`ServeDir`) + `tokio-stream` for SSE (SSE over WebSocket: one-way log stream, auto-reconnect with `Last-Event-ID` built into `EventSource`). Blocking crates run in `spawn_blocking` / one thread per buy task.
 - Frontend: official Vue tooling (`@vitejs/plugin-vue`, `vue-tsc`, `@vue/tsconfig`, `@vue/test-utils`), Nuxt UI v4 (`@nuxt/ui` components + Tailwind CSS v4), `vue-router` for per-tab history-mode routes, `@vueuse/core` for theme/interval, `qrcode` for login/payment QR. Theme follows the OS preference on first visit, then toggles between dark and light.

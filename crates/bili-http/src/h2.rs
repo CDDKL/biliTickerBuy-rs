@@ -370,9 +370,8 @@ fn parse_proxy_url(proxy: &str) -> Result<ProxyInfo, String> {
 pub(crate) mod transport {
     use super::*;
     use bytes::Bytes;
-    use std::io::{Read, Write};
     use h2::client;
-    use rustls::pki_types::ServerName;
+    use std::collections::VecDeque;
     use std::io;
     use std::pin::Pin;
     use std::sync::mpsc::{self, Receiver, Sender};
@@ -428,7 +427,7 @@ pub(crate) mod transport {
         Close,
     }
 
-    /// Real rustls + h2 connection backed by a dedicated worker thread.
+    /// Real JA3-camouflaged TLS 1.3 + h2 connection backed by a dedicated worker thread.
     pub struct DefaultH2Connection {
         tx: Mutex<Option<Sender<Command>>>,
         join: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -517,165 +516,206 @@ pub(crate) mod transport {
         }
     }
 
-    /// TLS stream over a non-blocking `TcpStream` driven by `rustls` blocking IO APIs.
-    struct TlsStream {
+    /// Async TLS 1.3 record stream over a socket whose handshake used the JA3 ClientHello.
+    struct Ja3TlsStream {
         tcp: TcpStream,
-        conn: rustls::ClientConnection,
-        out: Vec<u8>,
-        out_pos: usize,
-        read_tmp: Vec<u8>,
+        read_cipher: crate::ja3::TrafficCipher,
+        write_cipher: crate::ja3::TrafficCipher,
+        read_raw: Vec<u8>,
+        plain_buf: VecDeque<u8>,
+        write_buf: Vec<u8>,
+        write_pos: usize,
+        eof: bool,
     }
 
-    impl TlsStream {
-        /// Creates a TLS stream and queues the ClientHello.
-        fn new(tcp: TcpStream, conn: rustls::ClientConnection) -> Self {
+    impl Ja3TlsStream {
+        /// Creates the stream from the post-handshake application traffic ciphers.
+        fn new(
+            tcp: TcpStream,
+            read_cipher: crate::ja3::TrafficCipher,
+            write_cipher: crate::ja3::TrafficCipher,
+        ) -> Self {
             Self {
                 tcp,
-                conn,
-                out: Vec::new(),
-                out_pos: 0,
-                read_tmp: vec![0u8; 16 * 1024],
+                read_cipher,
+                write_cipher,
+                read_raw: Vec::new(),
+                plain_buf: VecDeque::new(),
+                write_buf: Vec::new(),
+                write_pos: 0,
+                eof: false,
             }
         }
 
-        /// Flushes pending TLS records to the TCP socket.
-        fn poll_flush_tls(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        /// Flushes queued TLS records to the TCP socket.
+        fn flush_write(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            while self.write_pos < self.write_buf.len() {
+                match Pin::new(&mut self.tcp).poll_write(cx, &self.write_buf[self.write_pos..]) {
+                    Poll::Ready(Ok(0)) => {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::WriteZero,
+                            "failed to write TLS record",
+                        )))
+                    }
+                    Poll::Ready(Ok(n)) => self.write_pos += n,
+                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+            self.write_buf.clear();
+            self.write_pos = 0;
+            Poll::Ready(Ok(()))
+        }
+
+        /// Decrypts every complete buffered TLS record and queues plaintext.
+        fn drain_records(&mut self) -> Result<usize, String> {
+            let mut appended = 0usize;
             loop {
-                if self.out_pos < self.out.len() {
-                    match Pin::new(&mut self.tcp).poll_write(cx, &self.out[self.out_pos..]) {
-                        Poll::Ready(Ok(0)) => {
-                            return Poll::Ready(Err(io::Error::new(
-                                io::ErrorKind::WriteZero,
-                                "failed to write TLS record",
-                            )))
+                if self.read_raw.len() < 5 {
+                    break;
+                }
+                let content_type = self.read_raw[0];
+                let length = u16::from_be_bytes([self.read_raw[3], self.read_raw[4]]) as usize;
+                if self.read_raw.len() < 5 + length {
+                    break;
+                }
+                let header = [
+                    self.read_raw[0],
+                    self.read_raw[1],
+                    self.read_raw[2],
+                    self.read_raw[3],
+                    self.read_raw[4],
+                ];
+                let fragment = self.read_raw[5..5 + length].to_vec();
+                self.read_raw.drain(..5 + length);
+                match content_type {
+                    20 => continue,
+                    21 => return Err("TLS alert from server".into()),
+                    22 => continue,
+                    23 => {
+                        let (inner_type, plaintext) =
+                            self.read_cipher.decrypt_record(&header, &fragment)?;
+                        match inner_type {
+                            22 => continue,
+                            21 => return Err("TLS alert from server".into()),
+                            23 => {
+                                if !plaintext.is_empty() {
+                                    appended += plaintext.len();
+                                    self.plain_buf.extend(plaintext);
+                                }
+                            }
+                            other => {
+                                return Err(format!(
+                                    "unexpected TLS inner content type {other}"
+                                ))
+                            }
                         }
-                        Poll::Ready(Ok(n)) => {
-                            self.out_pos += n;
-                            continue;
-                        }
-                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                        Poll::Pending => return Poll::Pending,
+                    }
+                    other => {
+                        return Err(format!("unexpected TLS record content type {other}"))
                     }
                 }
-                self.out.clear();
-                self.out_pos = 0;
-                if self.conn.wants_write() {
-                    if let Err(e) = self.conn.write_tls(&mut self.out) {
-                        return Poll::Ready(Err(e));
-                    }
-                    continue;
-                }
-                return Poll::Ready(Ok(()));
             }
-        }
-
-        /// Reads and processes available TLS records from the socket.
-        fn poll_fill_tls(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
-            let mut tmp = std::mem::take(&mut self.read_tmp);
-            let mut read_buf = ReadBuf::new(&mut tmp);
-            let res = Pin::new(&mut self.tcp).poll_read(cx, &mut read_buf);
-            let filled = read_buf.filled().to_vec();
-            self.read_tmp = tmp;
-            match res {
-                Poll::Ready(Ok(())) => {
-                    let n = filled.len();
-                    if n == 0 {
-                        return Poll::Ready(Ok(0));
-                    }
-                    let mut slice = filled.as_slice();
-                    if let Err(e) = self.conn.read_tls(&mut slice) {
-                        return Poll::Ready(Err(e));
-                    }
-                    if let Err(e) = self.conn.process_new_packets() {
-                        return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, e)));
-                    }
-                    let _ = self.poll_flush_tls(cx);
-                    Poll::Ready(Ok(n))
-                }
-                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-                Poll::Pending => Poll::Pending,
-            }
+            Ok(appended)
         }
     }
 
-    impl AsyncRead for TlsStream {
+    impl AsyncRead for Ja3TlsStream {
         /// Polls plaintext bytes decrypted from TLS records.
         fn poll_read(
-            mut self: Pin<&mut Self>,
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
             buf: &mut ReadBuf<'_>,
         ) -> Poll<io::Result<()>> {
+            let this = self.get_mut();
             loop {
-                match self.conn.reader().read(buf.initialize_unfilled()) {
-                    Ok(n) => {
-                        buf.advance(n);
-                        return Poll::Ready(Ok(()));
+                if !this.plain_buf.is_empty() {
+                    let n = buf.remaining().min(this.plain_buf.len());
+                    let mut chunk = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        chunk.push(this.plain_buf.pop_front().unwrap());
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                        return Poll::Ready(Ok(()));
-                    }
-                    Err(e) => return Poll::Ready(Err(e)),
+                    buf.put_slice(&chunk);
+                    return Poll::Ready(Ok(()));
                 }
-                if let Poll::Ready(Err(e)) = self.poll_flush_tls(cx) {
-                    return Poll::Ready(Err(e));
+                if this.eof {
+                    return Poll::Ready(Ok(()));
                 }
-                match self.poll_fill_tls(cx) {
-                    Poll::Ready(Ok(0)) => return Poll::Ready(Ok(())),
-                    Poll::Ready(Ok(_)) => continue,
-                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                    Poll::Pending => {
-                        if self.conn.wants_write() {
-                            match self.poll_flush_tls(cx) {
-                                Poll::Ready(Ok(())) => continue,
-                                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                                Poll::Pending => return Poll::Pending,
-                            }
+                if let Err(e) = this.drain_records() {
+                    return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, e)));
+                }
+                if !this.plain_buf.is_empty() {
+                    continue;
+                }
+                let mut tmp = [0u8; 16 * 1024];
+                let mut read_buf = ReadBuf::new(&mut tmp);
+                match Pin::new(&mut this.tcp).poll_read(cx, &mut read_buf) {
+                    Poll::Ready(Ok(())) => {
+                        let filled = read_buf.filled();
+                        if filled.is_empty() {
+                            this.eof = true;
+                            return Poll::Ready(Ok(()));
                         }
-                        return Poll::Pending;
+                        this.read_raw.extend_from_slice(filled);
                     }
+                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                    Poll::Pending => return Poll::Pending,
                 }
             }
         }
     }
 
-    impl AsyncWrite for TlsStream {
-        /// Encrypts and queues plaintext bytes into TLS records.
+    impl AsyncWrite for Ja3TlsStream {
+        /// Encrypts and queues plaintext bytes into TLS application data records.
         fn poll_write(
-            mut self: Pin<&mut Self>,
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
             buf: &[u8],
         ) -> Poll<io::Result<usize>> {
-            match self.poll_flush_tls(cx) {
+            let this = self.get_mut();
+            if buf.is_empty() {
+                return Poll::Ready(Ok(0));
+            }
+            match this.flush_write(cx) {
                 Poll::Ready(Ok(())) => {}
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Pending => return Poll::Pending,
             }
-            let n = match self.conn.writer().write(buf) {
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Poll::Pending,
-                Err(e) => return Poll::Ready(Err(e)),
+            let chunk_len = buf.len().min(16 * 1024);
+            let record = match this.write_cipher.encrypt_record(23, &buf[..chunk_len]) {
+                Ok(record) => record,
+                Err(e) => return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, e))),
             };
-            let _ = self.poll_flush_tls(cx);
-            Poll::Ready(Ok(n))
+            this.write_buf = record;
+            this.write_pos = 0;
+            match this.flush_write(cx) {
+                Poll::Ready(Ok(())) => {}
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => {}
+            }
+            Poll::Ready(Ok(chunk_len))
         }
 
         /// Flushes queued TLS records.
         fn poll_flush(
-            mut self: Pin<&mut Self>,
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
         ) -> Poll<io::Result<()>> {
-            self.poll_flush_tls(cx)
+            self.get_mut().flush_write(cx)
         }
 
-        /// Sends TLS close_notify and shuts down the socket.
+        /// Flushes queued records and shuts down the TCP socket.
         fn poll_shutdown(
-            mut self: Pin<&mut Self>,
+            self: Pin<&mut Self>,
             cx: &mut Context<'_>,
         ) -> Poll<io::Result<()>> {
-            self.conn.send_close_notify();
-            let _ = self.poll_flush_tls(cx);
-            Pin::new(&mut self.tcp).poll_shutdown(cx)
+            let this = self.get_mut();
+            match this.flush_write(cx) {
+                Poll::Ready(Ok(())) => {}
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+            Pin::new(&mut this.tcp).poll_shutdown(cx)
         }
     }
 
@@ -937,36 +977,51 @@ pub(crate) mod transport {
         out
     }
 
-    /// Builds a rustls client config advertising HTTP/2 ALPN.
-    fn tls_config() -> Result<Arc<rustls::ClientConfig>, H2Error> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut cfg = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        cfg.alpn_protocols = vec![b"h2".to_vec()];
-        Ok(Arc::new(cfg))
-    }
-
-    /// Connects TCP, performs TLS + h2 handshake, and returns the client handle.
+    /// Connects TCP, performs the JA3-camouflaged TLS 1.3 + h2 handshake, and returns the client handle.
     async fn connect_h2(
         cfg: &H2ConnectionConfig,
     ) -> Result<(client::SendRequest<Bytes>, tokio::task::JoinHandle<()>), H2Error> {
         let tcp = connect_tcp(cfg).await?;
         let sni_host = cfg.sni.clone().unwrap_or_else(|| cfg.remote_host.clone());
-        let server_name = ServerName::try_from(sni_host)
-            .map_err(|e| H2Error::connect(format!("invalid SNI: {e}")))?;
-        let conn = rustls::ClientConnection::new(tls_config()?, server_name)
+        let profile = crate::ja3::ClientHelloProfile::default();
+        if cfg.assert_ja {
+            crate::ja3::assert_client_hello_ja(&sni_host, &profile)
+                .map_err(H2Error::connect)?;
+        }
+        let std_tcp = tcp
+            .into_std()
             .map_err(|e| H2Error::connect(e.to_string()))?;
-        let tls = TlsStream::new(tcp, conn);
-        let (send_req, connection) = tokio::time::timeout(
-            cfg.timeout,
-            h2::client::handshake(tls),
-        )
-        .await
-        .map_err(|_| H2Error::timeout("HTTP/2 handshake timed out"))?
-        .map_err(|e| H2Error::protocol(e.to_string()))?;
+        std_tcp
+            .set_nonblocking(false)
+            .map_err(|e| H2Error::connect(e.to_string()))?;
+        let _ = std_tcp.set_read_timeout(Some(cfg.timeout));
+        let _ = std_tcp.set_write_timeout(Some(cfg.timeout));
+        let session = crate::ja3::handshake_sync(std_tcp, &sni_host, &profile).map_err(|e| {
+            let lower = e.to_lowercase();
+            if lower.contains("timed out") || lower.contains("would block") {
+                H2Error::timeout(e)
+            } else {
+                H2Error::connect(e)
+            }
+        })?;
+        if session.selected_alpn != "h2" {
+            return Err(H2Error::connect(format!(
+                "server selected ALPN {:?}, expected 'h2'",
+                session.selected_alpn
+            )));
+        }
+        let std_tcp = session.tcp;
+        std_tcp
+            .set_nonblocking(true)
+            .map_err(|e| H2Error::connect(e.to_string()))?;
+        let tokio_tcp =
+            TcpStream::from_std(std_tcp).map_err(|e| H2Error::connect(e.to_string()))?;
+        let tls = Ja3TlsStream::new(tokio_tcp, session.server_cipher, session.client_cipher);
+        let (send_req, connection) =
+            tokio::time::timeout(cfg.timeout, h2::client::handshake(tls))
+                .await
+                .map_err(|_| H2Error::timeout("HTTP/2 handshake timed out"))?
+                .map_err(|e| H2Error::protocol(e.to_string()))?;
         let handle = tokio::spawn(async move {
             let _ = connection.await;
         });
@@ -1066,17 +1121,17 @@ pub(crate) mod transport {
                 return;
             }
         };
-        let mut state: Option<(client::SendRequest<Bytes>, tokio::task::JoinHandle<()>)> = None;
-        match runtime.block_on(connect_h2(&cfg)) {
-            Ok(s) => {
-                state = Some(s);
-                let _ = init.send(Ok(()));
-            }
-            Err(e) => {
-                let _ = init.send(Err(e));
-                return;
-            }
-        }
+        let mut state: Option<(client::SendRequest<Bytes>, tokio::task::JoinHandle<()>)> =
+            match runtime.block_on(connect_h2(&cfg)) {
+                Ok(s) => {
+                    let _ = init.send(Ok(()));
+                    Some(s)
+                }
+                Err(e) => {
+                    let _ = init.send(Err(e));
+                    return;
+                }
+            };
         while let Ok(cmd) = commands.recv() {
             match cmd {
                 Command::Close => break,
@@ -1169,17 +1224,12 @@ pub(crate) mod transport {
         Err(last_err.unwrap_or_else(|| H2Error::protocol("HTTP/2 request failed")))
     }
 
-    /// Default connection factory creating real rustls + h2 connections.
+    /// Default connection factory creating real JA3 TLS 1.3 + h2 connections.
     pub fn default_factory() -> H2ConnectionFactory {
         Arc::new(|cfg| {
             let conn: Arc<dyn H2Connection> = DefaultH2Connection::connect(cfg)?;
             Ok(conn)
         })
-    }
-
-    /// Converts a `Value` query/form object into encoded bytes for tests/helpers.
-    pub fn encode_form(data: Option<&Value>) -> Vec<u8> {
-        UreqH2Client::form_body(data).into_bytes()
     }
 }
 
@@ -1261,6 +1311,7 @@ struct HeaderState {
 impl HeaderState {
     /// Builds the request header list with stored headers, cookies and method metadata.
     fn build(&self, method: &str, extra: Option<&[(String, String)]>) -> Vec<(String, String)> {
+        /// Inserts or replaces a header in the lowercase-name header list.
         fn set_header(map: &mut Vec<(String, String)>, name: &str, value: &str) {
             let lower = name.to_ascii_lowercase();
             if let Some(existing) = map.iter_mut().find(|(k, _)| *k == lower) {
@@ -1298,11 +1349,277 @@ impl HeaderState {
     }
 }
 
+/// Default client: uses the JA3-camouflaged TLS 1.3/H2 transport for HTTPS
+/// requests to the configured Bilibili ticket host and the `ureq` fallback for
+/// every other host or non-HTTPS URL.
+pub struct Ja3H2Client {
+    state: HeaderState,
+    healthcheck_host: String,
+    timeout: Duration,
+    proxy_url: Option<String>,
+    connection_factory: transport::H2ConnectionFactory,
+    slots: Mutex<HashMap<(String, u16), Vec<Arc<ConnectionSlot>>>>,
+    fallback: UreqH2Client,
+}
+
+impl Ja3H2Client {
+    /// Creates the JA3 H2 client from client configuration (headers, cookies, proxy, timeouts).
+    pub fn new(
+        cfg: H2ClientConfig,
+        connection_factory: transport::H2ConnectionFactory,
+    ) -> Result<Self, H2Error> {
+        let fallback = UreqH2Client::new(H2ClientConfig {
+            http2: cfg.http2,
+            proxy: cfg.proxy.clone(),
+            proxy_pool: cfg.proxy_pool.clone(),
+            connections_per_source_ip: cfg.connections_per_source_ip,
+            connect_timeout: cfg.connect_timeout,
+            read_timeout: cfg.read_timeout,
+            headers: cfg.headers.clone(),
+            cookies: cfg.cookies.clone(),
+            healthcheck_url: cfg.healthcheck_url.clone(),
+            healthcheck_host: cfg.healthcheck_host.clone(),
+        })?;
+        let sources = normalize_fanout_sources(cfg.proxy_pool.as_deref(), cfg.proxy.as_deref());
+        let proxy_url = sources.into_iter().flatten().next();
+        let mut cookies: Vec<(String, String)> = Vec::new();
+        for (name, value) in cfg.cookies {
+            if let Some(existing) = cookies.iter_mut().find(|(k, _)| k == &name) {
+                existing.1 = value;
+            } else {
+                cookies.push((name, value));
+            }
+        }
+        Ok(Self {
+            state: HeaderState {
+                headers: RwLock::new(cfg.headers),
+                cookies: RwLock::new(cookies),
+            },
+            healthcheck_host: cfg.healthcheck_host,
+            timeout: cfg.read_timeout.max(cfg.connect_timeout),
+            proxy_url,
+            connection_factory,
+            slots: Mutex::new(HashMap::new()),
+            fallback,
+        })
+    }
+
+    /// Returns whether `url` should use the JA3 TLS/H2 transport instead of the fallback.
+    fn should_use_ja3(&self, url: &str) -> bool {
+        let Ok(parsed) = Url::parse(url) else {
+            return false;
+        };
+        parsed.scheme().eq_ignore_ascii_case("https")
+            && parsed
+                .host_str()
+                .map(|h| h.eq_ignore_ascii_case(&self.healthcheck_host))
+                .unwrap_or(false)
+    }
+
+    /// Builds one JA3 TLS/H2 connection for `host:port`.
+    fn build_connection(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<Arc<dyn transport::H2Connection>, H2Error> {
+        let factory = self.connection_factory.clone();
+        factory(transport::H2ConnectionConfig {
+            remote_host: host.to_string(),
+            source_ip: None,
+            port,
+            sni: Some(host.to_string()),
+            family: "auto".into(),
+            timeout: self.timeout,
+            proxy_url: self.proxy_url.clone(),
+            assert_ja: true,
+        })
+    }
+
+    /// Returns (creating lazily if needed) the connection pool for `host:port`.
+    fn ensure_pool(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<Vec<Arc<ConnectionSlot>>, H2Error> {
+        let key = (host.to_string(), port);
+        if let Some(pool) = self.slots.lock().unwrap().get(&key) {
+            // An emptied pool (all slots discarded after failures) must be rebuilt
+            // instead of returning an empty vector to callers indexing pool[0].
+            if !pool.is_empty() {
+                return Ok(pool.clone());
+            }
+        }
+        let connection = self.build_connection(host, port)?;
+        let source = SourceAddress {
+            ip: "direct".into(),
+            family: "auto".into(),
+            interface_alias: "direct".into(),
+            proxy_url: self.proxy_url.clone(),
+        };
+        let slots = vec![Arc::new(ConnectionSlot {
+            source,
+            connection,
+            lock: Mutex::new(()),
+        })];
+        self.slots.lock().unwrap().insert(key, slots.clone());
+        Ok(slots)
+    }
+
+    /// Removes and closes a failed pooled connection.
+    fn discard_slot(&self, host: &str, port: u16, slot: &Arc<ConnectionSlot>) {
+        let removed = {
+            let mut slots = self.slots.lock().unwrap();
+            if let Some(pool) = slots.get_mut(&(host.to_string(), port)) {
+                let len = pool.len();
+                pool.retain(|s| !Arc::ptr_eq(s, slot));
+                pool.len() != len
+            } else {
+                false
+            }
+        };
+        if removed {
+            slot.close();
+        }
+    }
+
+    /// Sends a GET/HEAD/POST request over the JA3 H2 connection, reconnecting once on failure.
+    fn request_ja3(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        content: &[u8],
+    ) -> Result<H2Response, H2Error> {
+        let parsed = Url::parse(url).map_err(|e| H2Error::connect(e.to_string()))?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| H2Error::connect("URL must include a hostname"))?
+            .to_string();
+        let port = parsed.port().unwrap_or(443);
+        let mut last_err = None;
+        for attempt in 0..2 {
+            let pool = self.ensure_pool(&host, port)?;
+            let Some(slot) = pool.first().cloned() else {
+                return Err(H2Error::connect(format!(
+                    "no available JA3 H2 connections for {host}"
+                )));
+            };
+            let result = {
+                let _guard = slot.lock.lock().unwrap();
+                if method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD") {
+                    slot.connection.get(url, headers)
+                } else {
+                    slot.connection.post(url, headers, content)
+                }
+            };
+            match result {
+                Ok(resp) => return Ok(resp),
+                Err(e) => {
+                    self.discard_slot(&host, port, &slot);
+                    last_err = Some(e);
+                    if attempt == 1 {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| H2Error::protocol("HTTP/2 request failed")))
+    }
+}
+
+impl AbstractH2Client for Ja3H2Client {
+    /// Replaces stored headers and mirrors them into the fallback adapter.
+    fn replace_headers(&self, headers: Vec<(String, String)>) {
+        *self.state.headers.write().unwrap() = headers.clone();
+        self.fallback.replace_headers(headers);
+    }
+    /// Stores a cookie and mirrors it into the fallback adapter.
+    fn set_cookie(&self, name: &str, value: &str, domain: &str) {
+        let mut cookies = self.state.cookies.write().unwrap();
+        if let Some(existing) = cookies.iter_mut().find(|(k, _)| k == name) {
+            existing.1 = value.to_string();
+        } else {
+            cookies.push((name.to_string(), value.to_string()));
+        }
+        drop(cookies);
+        self.fallback.set_cookie(name, value, domain);
+    }
+    /// Sends a HEAD request via the JA3 path or fallback.
+    fn head(&self, url: &str) -> Result<H2Response, H2Error> {
+        if !self.should_use_ja3(url) {
+            self.fallback.replace_headers(self.state.build("GET", None));
+            return self.fallback.head(url);
+        }
+        let resp = self.request_ja3("GET", url, &self.state.build("GET", None), &[])?;
+        Ok(H2Response {
+            body: Vec::new(),
+            ..resp
+        })
+    }
+    /// Sends a GET request over JA3 H2 (show host) or the fallback adapter.
+    fn get(&self, url: &str, params: Option<&Value>) -> Result<H2Response, H2Error> {
+        if !self.should_use_ja3(url) {
+            self.fallback.replace_headers(self.state.build("GET", None));
+            return self.fallback.get(url, params);
+        }
+        let url = UreqH2Client::append_params(url, params);
+        self.request_ja3("GET", &url, &self.state.build("GET", None), &[])
+    }
+    /// Sends a POST request over JA3 H2 (show host) or the fallback adapter.
+    fn post(
+        &self,
+        url: &str,
+        data: Option<&Value>,
+        json: Option<&Value>,
+    ) -> Result<H2Response, H2Error> {
+        let mut headers = Vec::new();
+        if json.is_some() {
+            headers.push(("content-type".to_string(), "application/json".to_string()));
+        } else if data.is_some() {
+            headers.push((
+                "content-type".to_string(),
+                "application/x-www-form-urlencoded".to_string(),
+            ));
+        }
+        if !self.should_use_ja3(url) {
+            self.fallback
+                .replace_headers(self.state.build("POST", Some(&headers)));
+            return self.fallback.post(url, data, json);
+        }
+        let body = if let Some(j) = json {
+            serde_json::to_vec(j).map_err(|e| H2Error::connect(e.to_string()))?
+        } else {
+            UreqH2Client::form_body(data).into_bytes()
+        };
+        self.request_ja3("POST", url, &self.state.build("POST", Some(&headers)), &body)
+    }
+    /// Closes pooled connections and the fallback adapter.
+    fn close(&self) {
+        let slots: Vec<Arc<ConnectionSlot>> = {
+            let mut guard = self.slots.lock().unwrap();
+            let all = guard.values().cloned().flatten().collect();
+            guard.clear();
+            all
+        };
+        for slot in slots {
+            slot.close();
+        }
+        self.fallback.close();
+    }
+}
+
+/// Builds the default factory producing JA3-fingerprinted single-connection H2 clients.
+pub fn default_ja3_h2_factory() -> H2ClientFactory {
+    Arc::new(|cfg| {
+        let client = Ja3H2Client::new(cfg, transport::default_factory())?;
+        Ok(Arc::new(client))
+    })
+}
+
 /// Port of `ProxyPoolCreateV2FanoutJA3H2Client`: broadcasts `createV2` across
 /// every pooled proxy/source connection and picks the best response.
 pub struct FanoutH2Client {
     state: HeaderState,
-    proxy_pool: Vec<Option<String>>,
     sources: Vec<SourceAddress>,
     connections_per_source_ip: usize,
     healthcheck_url: String,
@@ -1366,7 +1683,6 @@ impl FanoutH2Client {
         })?;
         let mut client = Self {
             state,
-            proxy_pool: proxies,
             sources,
             connections_per_source_ip: connections_per_source_ip.max(1),
             healthcheck_url: healthcheck_url.to_string(),
@@ -1453,7 +1769,10 @@ impl FanoutH2Client {
     fn ensure_pool(&self, host: &str, port: u16) -> Result<Vec<Arc<ConnectionSlot>>, H2Error> {
         let key = (host.to_string(), port);
         if let Some(pool) = self.pools.lock().unwrap().get(&key) {
-            return Ok(pool.clone());
+            // An emptied pool (every slot discarded after failures) must be rebuilt.
+            if !pool.is_empty() {
+                return Ok(pool.clone());
+            }
         }
         let available: Vec<SourceAddress> = self
             .sources
@@ -1831,5 +2150,74 @@ mod tests {
         assert_eq!(p.host, "127.0.0.1");
         assert_eq!(p.port, 8080);
         assert_eq!(p.auth, Some(("u".into(), "p".into())));
+    }
+
+    /// Verifies an emptied JA3 connection pool is rebuilt instead of panicking on retry.
+    #[test]
+    fn ja3_pool_rebuilds_after_all_slots_discarded() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct FlakyConnection {
+            calls: Arc<AtomicUsize>,
+        }
+
+        impl transport::H2Connection for FlakyConnection {
+            /// Fails the first GET and succeeds on subsequent attempts.
+            fn get(
+                &self,
+                _url: &str,
+                _headers: &[(String, String)],
+            ) -> Result<H2Response, H2Error> {
+                if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(H2Error::protocol("boom"));
+                }
+                Ok(H2Response {
+                    status: Some(200),
+                    headers: vec![],
+                    body: br#"{"errno":0}"#.to_vec(),
+                    stream_id: 1,
+                })
+            }
+            /// Rejects POST requests, which the retry test never sends.
+            fn post(
+                &self,
+                _url: &str,
+                _headers: &[(String, String)],
+                _content: &[u8],
+            ) -> Result<H2Response, H2Error> {
+                Err(H2Error::protocol("unexpected post"))
+            }
+            /// Closes the fake connection without releasing resources.
+            fn close(&self) {}
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let shared = calls.clone();
+        let factory: transport::H2ConnectionFactory = Arc::new(move |_cfg| {
+            Ok(Arc::new(FlakyConnection {
+                calls: shared.clone(),
+            }))
+        });
+        let client = Ja3H2Client::new(
+            H2ClientConfig {
+                http2: true,
+                proxy: None,
+                proxy_pool: None,
+                connections_per_source_ip: 1,
+                connect_timeout: Duration::from_secs(1),
+                read_timeout: Duration::from_secs(1),
+                headers: vec![],
+                cookies: vec![],
+                healthcheck_url: "https://show.bilibili.com/".into(),
+                healthcheck_host: "show.bilibili.com".into(),
+            },
+            factory,
+        )
+        .unwrap();
+        let resp = client
+            .get("https://show.bilibili.com/api/ticket/order/prepare", None)
+            .unwrap();
+        assert_eq!(resp.status, Some(200));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

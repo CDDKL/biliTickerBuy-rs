@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod backoff;
+pub mod clash;
 pub mod manager;
 pub mod state;
 pub mod tester;
@@ -14,6 +15,7 @@ pub use api::{
     ProxyApiRequest, ProxyApiResult,
 };
 pub use backoff::ProxyBackoff;
+pub use clash::{ClashError, ClashManager, DEFAULT_MAX_CLASH_PROXY_PORTS};
 pub use manager::{build_task_proxy_list, ProxyManager};
 pub use state::{ProxyStateEntry, ProxyStateRegistry};
 pub use tester::{test_proxy_connectivity, ProxyTestResult, ProxyTester};

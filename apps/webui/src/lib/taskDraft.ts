@@ -20,6 +20,7 @@ export interface TaskDraftCache {
   maxRounds: number | string | null;
   prearm: boolean;
   notify: boolean;
+  useClashProxy: boolean;
 }
 
 /** Checks whether an unknown JSON value is a plain record object. */
@@ -68,11 +69,12 @@ export function readTaskDraft(): TaskDraftCache | null {
       !isNumberInput(parsed.retryLimit) ||
       (parsed.maxRounds !== null && !isNumberInput(parsed.maxRounds)) ||
       typeof parsed.prearm !== "boolean" ||
-      typeof parsed.notify !== "boolean"
+      typeof parsed.notify !== "boolean" ||
+      (parsed.useClashProxy !== undefined && typeof parsed.useClashProxy !== "boolean")
     ) {
       return null;
     }
-    return parsed as unknown as TaskDraftCache;
+    return { ...parsed, useClashProxy: parsed.useClashProxy === true } as unknown as TaskDraftCache;
   } catch {
     return null;
   }

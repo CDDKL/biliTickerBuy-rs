@@ -8,24 +8,24 @@
 | Crate | 对应 Python | 已移植 | 待移植 |
 |---|---|---|---|
 | `bili-core` | `util/ErrorCodes.py` | 错误码表（含 80110656）、`format_attempt_result` | — |
-| `bili-http` | `util/request/BiliRequest.py` | 阻塞 HTTP 客户端、可配置 base URL（`Endpoints`, `BTB_*_BASE`）、429 → `RateLimited`、非 JSON 识别、H2 客户端抽象与本地 fanout 连接池（`FanoutH2Client` / `DefaultH2Connection`）、H2 协议错误/超时一次恢复、代理池与健康冷却、100001 回调 | JA3 指纹（默认请求仍走 ureq 适配器） |
+| `bili-http` | `util/request/BiliRequest.py` | 阻塞 HTTP 客户端、可配置 base URL（`Endpoints`, `BTB_*_BASE`）、429 → `RateLimited`、非 JSON 识别、H2 客户端抽象与本地 fanout 连接池（`FanoutH2Client` / `DefaultH2Connection`）、JA3/JA4 指纹伪装（`ja3` 模块自实现 TLS 1.3 ClientHello + `ring` + `h2`，默认 `Ja3H2Client` 对 show.bilibili.com 的 HTTPS 请求启用，其他域名回退 `ureq`）、H2 协议错误/超时一次恢复、代理池与健康冷却、100001 回调 | — |
 | `bili-time` | `util/TimeUtil.py` | NTP（`rsntp`）低延迟中位数、会员购 Date 校验、倒计时时钟（NTP 优先） | — |
 | `bili-auth` | `CookieManager.py`, `KVDatabase.py`, `interface/auth.py` | 扫码登录（generate/poll）、nav 用户信息、多账号、TinyDB 格式 `cookies.json` | 短信登录（Python 版本身没有） |
 | `bili-purchase` | `task/*`, `cptoken` | ctoken、prepare/createV2 循环、终止规则、支付信息、购票页闸门、倒计时；**新增**：预热阶段计时、共享令牌桶限速、900001/412/429 指数退避+抖动+Retry-After、100009 低频重试、多账号代理分配与同 IP 警告、抢票中途按随机 create 次数定时复检项目、100001 重置复检计数、代理 fan-out 配置字段 | — |
 | `bili-notify` | `util/notifer/*`, `PushPlusUtil.py` | Bark / Server酱 Turbo / Server酱³ / PushPlus / Ntfy / MeoW / Telegram，同步重试 + 后台重发 + join | 音频提醒、Telegram 代理 |
 | `bili-update` | `app_update.py` | GitHub release 选择（PEP 440，`pep440_rs`） | 下载/安装 |
 | `bili-config` | `interface/config.py` | 配置 JSON 读取 | 由选择生成配置、校验、BuyConfig env/CLI 层 |
-| `bili-proxy` | `util/proxy/*` | 代理列表解析/轮换、代理 API 多服务商识别与响应解析、连通性测试与出口 IP、连续失败冷却与指数退避、任务代理列表构建 | — |
+| `bili-proxy` | `util/proxy/*` | 代理列表解析/轮换、代理 API 多服务商识别与响应解析、连通性测试与出口 IP、连续失败冷却与指数退避、任务代理列表构建；**新增**：内置 Clash/Mihomo 配置发现、独立辅助内核 + 每节点本机 HTTP 监听、B 站连通性探测与唯一出口 IP 代理池（`clash` 模块） | — |
 | `bili-testkit` | — | wiremock 阻塞适配器（仅 127.0.0.1） | — |
 | `btb-cli` | `main.py`, `app_cmd/*` | `btb errcode`, `--version` | 抢票命令 |
 | `bili-project` | `interface/project.py`, `interface/config.py`, `tab/go.py` 预览 | 活动/票档/购票人/地址查询（getV2、infoByDate、link-goods 嘉宾票、新版 mall `items_detail` 归一化）、选择 → 配置生成、实名预览 | — |
-| `btb-server` | `tab/*.py` 回调 + `app_cmd/*` 任务管理 | axum 本地 API（127.0.0.1）、按账号查询活动/生成配置、持久化任务卡片（`tasks.json`）与编辑/开始/停止/删除/导出配置、SSE 实时日志、线程任务 + 共享限速、推送设置/测试、代理设置/连通性测试/代理 API 获取、任务代理分配（均匀 / 队列 / 代理池并发）、更新检查（本仓库 Releases）、校时、静态托管（自动查找可执行文件旁的 `web/`）、各平台发布打包与安装脚本 | 进程级任务隔离、音频提醒 |
-| Web UI | `tab/*.py` (Gradio) | `apps/webui`（Vue 3 + TS，vite-plus）：抢票任务（合并账号登录与任务卡片；不显示当前账号，已登录账号控件与联系手机号作为同级表单项在最顶部并排显示且样式布局一致，点击已登录账号控件打开账号列表弹窗（各弹窗统一使用 UModal 自带右上角关闭按钮）；时间源与刷新列表按钮紧贴任务列表区域上方；“添加任务”位于任务列表内（空列表居中、非空时在网格末尾）；“添加账号”弹窗内简要展示已登录账号（昵称(UID)）、扫码登录/导入 Cookie 并在打开期间轮询登录状态；“添加任务”弹窗内选账号、查活动、选票档/购票人/地址、设置开抢时间与参数（表单内容按草稿缓存，关闭后重开自动恢复，只有确认添加或点击“清空”才恢复默认值；活动链接或 ID 输入框默认留空，下拉菜单按“活动名称（ID xxx）”显示已查询过的活动并支持删除）；联系手机号/联系人姓名与电话缓存历史下拉并默认填充最近值（保存手机号按钮仅在编辑后可用，保存后显示“已保存”3 秒再恢复禁用）；卡片菜单编辑/开始/停止/导出配置/删除（运行中任务也可再次编辑，编辑弹窗提供“保存修改”与“保存并运行”按钮，后者保存后立即按新配置启动）；点击卡片弹出实时日志）/ 日志 / 代理设置 / 推送设置 / 检查更新 / 常见问题；每个标签页对应独立路由（`/tasks`、`/log`、`/proxy`、`/settings`、`/update`、`/problems`，`/` 与未知路径重定向到 `/tasks`，浏览器前进/后退与直接访问均同步当前标签，切换标签保留各页已挂载状态）；深色优先 + 浅色切换 | 多日期批量生成、日志文件下载 |
+| `btb-server` | `tab/*.py` 回调 + `app_cmd/*` 任务管理 | axum 本地 API（127.0.0.1）、按账号查询活动/生成配置、持久化任务卡片（`tasks.json`）与编辑/开始/停止/删除/导出配置、SSE 实时日志、线程任务 + 共享限速、推送设置/测试、代理设置/连通性测试/代理 API 获取、任务代理分配（均匀 / 队列 / 代理池并发）、任务级 Clash 独立节点开关（每任务独占一个健康节点监听端口）、更新检查（本仓库 Releases）、校时、静态托管（自动查找可执行文件旁的 `web/`）、各平台发布打包与安装脚本 | 进程级任务隔离、音频提醒 |
+| Web UI | `tab/*.py` (Gradio) | `apps/webui`（Vue 3 + TS，vite-plus）：抢票任务（合并账号登录与任务卡片；不显示当前账号，已登录账号控件与联系手机号作为同级表单项在最顶部并排显示且样式布局一致，点击已登录账号控件打开账号列表弹窗（各弹窗统一使用 UModal 自带右上角关闭按钮）；时间源与刷新列表按钮紧贴任务列表区域上方；“添加任务”位于任务列表内（空列表居中、非空时在网格末尾）；“添加账号”弹窗内简要展示已登录账号（昵称(UID)）、扫码登录/导入 Cookie 并在打开期间轮询登录状态；“添加任务”弹窗内选账号、查活动、选票档/购票人/地址、设置开抢时间与参数（新建/编辑均提供“使用 Clash 节点独立出口”开关，弹窗内显示端口上限提示与同账号/代理出口重叠警告；表单内容按草稿缓存，关闭后重开自动恢复，只有确认添加或点击“清空”才恢复默认值；活动链接或 ID 输入框默认留空，下拉菜单按“活动名称（ID xxx）”显示已查询过的活动并支持删除）；联系手机号/联系人姓名与电话缓存历史下拉并默认填充最近值（保存手机号按钮仅在编辑后可用，保存后显示“已保存”3 秒再恢复禁用）；卡片菜单编辑/开始/停止/导出配置/删除（运行中任务也可再次编辑，编辑弹窗提供“保存修改”与“保存并运行”按钮，后者保存后立即按新配置启动）；任务列表顶部显示代理出口重叠与同账号重复使用警告；点击卡片弹出实时日志）/ 日志 / 代理设置（含 Clash 端口上限设置与直连/均匀分配/代理池重叠警告） / 推送设置 / 检查更新 / 常见问题；每个标签页对应独立路由（`/tasks`、`/log`、`/proxy`、`/settings`、`/update`、`/problems`，`/` 与未知路径重定向到 `/tasks`，浏览器前进/后退与直接访问均同步当前标签，切换标签保留各页已挂载状态）；深色优先 + 浅色切换 | 多日期批量生成、日志文件下载 |
 
 ### 与 Python 的行为差异（有意为之）
 
 - 倒计时使用 NTP 校正时间；会员购 Date 头（秒级精度）仅在 NTP 失败时使用。
-- 所有 prepare / createV2 请求共用一个令牌桶（默认 ≥300ms 间隔），不再出现 30–50ms 一次的重新准备循环。
+- 所有 prepare / createV2 请求共用一个令牌桶（默认 ≥1000ms 间隔，WebUI 任务弹窗默认请求间隔亦为 1000ms），不再出现 30–50ms 一次的重新准备循环。
 - 900001 / 900002 / 412 / 429 指数退避（基数 `rate_limit_delay`，上限 `max_backoff`，0–25% 抖动，遵守 `Retry-After`）。
 - 80110656 / 100039（活动收摊）、100016（项目不可售）、100017（票种不可售）为终止码。
 - KV 存储不再修复/迁移旧格式文件，非 TinyDB 格式直接报错。

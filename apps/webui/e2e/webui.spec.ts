@@ -286,3 +286,252 @@ test("closes the task modal after querying a multi-date project", async ({
   await expect(dialog).toHaveCount(0);
   expect(blockedRequests).toEqual([]);
 });
+
+test("task modal Clash proxy toggle persists through drafts and edit payloads", async ({
+  page,
+  blockedRequests,
+}) => {
+  const idleTask = {
+    id: 1,
+    name: "task-1.json",
+    account_uid: "10001",
+    account_name: "e2e-user",
+    project_input: "77",
+    date: null,
+    project_id: 77,
+    project_url: "https://show.bilibili.com/platform/detail.html?id=77",
+    project_name: "BW 2026",
+    ticket_display: "Day1 - VIP - ￥100",
+    sale_start: "",
+    ticket_index: 0,
+    buyer_indices: [0],
+    address_index: 0,
+    buyer: "张三",
+    tel: "13800000000",
+    time_start: "",
+    interval_ms: 1000,
+    retry_limit: 20,
+    max_rounds: null,
+    notify: true,
+    prearm: false,
+    use_clash_proxy: true,
+    clash_proxy_url: "http://127.0.0.1:7891",
+    created_at: 0,
+    updated_at: 0,
+    status: "idle",
+    result: null,
+  };
+  let tasks = [idleTask];
+  const captured: {
+    created: Record<string, unknown> | null;
+    updated: Record<string, unknown> | null;
+  } = { created: null, updated: null };
+
+  await page.route("**/api/auth/state", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        logged_in: true,
+        uid: "10001",
+        name: "e2e-user",
+        level: 6,
+        accounts: [{ uid: "10001", name: "e2e-user", face: "", level: 6, is_vip: false }],
+        phone: "",
+      }),
+    }),
+  );
+  await page.route("**/api/time", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ timeoffset: 0, source: "mock" }),
+    }),
+  );
+  await page.route("**/api/project**", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        project_id: 77,
+        project_name: "BW 2026",
+        project_url: "https://show.bilibili.com/platform/detail.html?id=77",
+        username: "e2e-user",
+        phone: "",
+        is_hot_project: false,
+        sales_dates: [""],
+        selected_date: null,
+        ticket_options: [
+          {
+            id: 9,
+            price: 10000,
+            desc: "VIP",
+            display: "Day1 - VIP - ￥100",
+            screen: "Day1",
+            screen_id: 5,
+            project_id: 77,
+            sale_status: "",
+          },
+        ],
+        buyers: [{ name: "张三" }],
+        addresses: [
+          {
+            id: 1,
+            name: "张三",
+            phone: "13800000000",
+            prov: "上海",
+            city: "",
+            area: "",
+            addr: "x路",
+          },
+        ],
+      }),
+    }),
+  );
+  await page.route("**/api/tasks/1", (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    captured.updated = route.request().postDataJSON() as Record<string, unknown>;
+    const body = { ...tasks[0], ...captured.updated, status: "idle", result: null };
+    tasks = [body];
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.route("**/api/tasks", (route) => {
+    if (route.request().method() === "POST") {
+      captured.created = route.request().postDataJSON() as Record<string, unknown>;
+      const body = { ...tasks[0], ...captured.created, id: 2, status: "running", result: null };
+      tasks = [body];
+      return route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ task_ids: [2], task: body }),
+      });
+    }
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(tasks) });
+  });
+
+  await page.goto("/");
+  const card = page.getByTestId("task-card");
+  await expect(card).toHaveCount(1);
+
+  // Edit mode prefills the saved toggle and sends the toggled-off value.
+  await card.getByTestId("task-menu").click();
+  await page.getByTestId("edit-task").click();
+  const dialog = page.getByTestId("task-dialog");
+  const toggle = page.getByTestId("use-clash-proxy");
+  await expect(dialog).toContainText("使用 Clash 节点独立出口（每个账号固定独立端口）");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.getByTestId("task-submit").click();
+  await expect(dialog).toHaveCount(0);
+  expect(captured.updated?.use_clash_proxy).toBe(false);
+
+  // Add mode toggles on, survives close/reopen via the cached draft, and posts true.
+  await page.getByTestId("add-task").click();
+  await page.getByTestId("project-input").fill("77");
+  await page.getByTestId("project-query").click();
+  await expect(dialog.getByText("BW 2026")).toBeVisible();
+  await page.getByLabel("张三", { exact: true }).check();
+  await page.getByTestId("buyer-name").fill("张三");
+  await page.getByTestId("buyer-tel").fill("13800000000");
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.getByTestId("task-cancel").click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByTestId("add-task").click();
+  await expect(page.getByTestId("project-input")).toHaveValue("77");
+  await expect(toggle).toBeChecked();
+  await page.getByTestId("task-submit").click();
+  await expect(dialog).toHaveCount(0);
+  expect(captured.created?.use_clash_proxy).toBe(true);
+  expect(captured.created?.project_id).toBe(77);
+  expect(blockedRequests).toEqual([]);
+});
+
+test("shows shared proxy-exit and shared-account warnings with mocked tasks", async ({
+  page,
+  blockedRequests,
+}) => {
+  const task = (id: number) => ({
+    id,
+    name: `task-${id}.json`,
+    account_uid: "10001",
+    account_name: "e2e-user",
+    project_input: "77",
+    date: null,
+    project_id: 77,
+    project_url: "https://show.bilibili.com/platform/detail.html?id=77",
+    project_name: "BW 2026",
+    ticket_display: "Day1 - VIP - ￥100",
+    sale_start: "",
+    ticket_index: 0,
+    buyer_indices: [0],
+    address_index: 0,
+    buyer: "张三",
+    tel: "13800000000",
+    time_start: "",
+    interval_ms: 1000,
+    retry_limit: 20,
+    max_rounds: null,
+    notify: true,
+    prearm: false,
+    use_clash_proxy: false,
+    clash_proxy_url: null,
+    created_at: 0,
+    updated_at: 0,
+    status: "idle",
+    result: null,
+  });
+  await page.route("**/api/auth/state", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        logged_in: true,
+        uid: "10001",
+        name: "e2e-user",
+        level: 6,
+        accounts: [{ uid: "10001", name: "e2e-user", face: "", level: 6, is_vip: false }],
+        phone: "",
+      }),
+    }),
+  );
+  await page.route("**/api/time", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ timeoffset: 0, source: "mock" }),
+    }),
+  );
+  await page.route("**/api/settings", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        https_proxy: "",
+        proxyIncludeDirect: true,
+        proxyAssignmentStrategy: "balanced",
+        clashProxyMaxPorts: 3,
+      }),
+    }),
+  );
+  await page.route("**/api/tasks", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify([task(1), task(2)]),
+    }),
+  );
+
+  await page.goto("/");
+  await expect(page.getByTestId("task-card")).toHaveCount(2);
+  const proxyWarning = page.getByTestId("task-proxy-exit-warning");
+  await expect(proxyWarning).toContainText("本地直连出口");
+  await expect(proxyWarning).toContainText("风控限流");
+  const accountWarning = page.getByTestId("task-same-account-warning");
+  await expect(accountWarning).toContainText("同一账号");
+  await expect(accountWarning).toContainText("即使使用不同 IP");
+
+  await page.getByTestId("add-task").click();
+  const dialog = page.getByTestId("task-dialog");
+  await expect(dialog.getByTestId("modal-same-account-warning")).toContainText(
+    "当前任务与任务 #1、#2",
+  );
+  await expect(dialog.getByTestId("modal-proxy-exit-warning")).toContainText("本地直连出口");
+  await page.getByTestId("use-clash-proxy").click();
+  await expect(dialog.getByTestId("clash-port-hint")).toContainText("最多使用 3 个节点端口");
+  expect(blockedRequests).toEqual([]);
+});

@@ -8,8 +8,9 @@ import UIcon from "@nuxt/ui/components/Icon.vue";
 import UInput from "@nuxt/ui/components/Input.vue";
 import USelect from "@nuxt/ui/components/Select.vue";
 import UTextarea from "@nuxt/ui/components/Textarea.vue";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api } from "../lib/api.ts";
+import { buildProxySettingsWarnings } from "../lib/taskWarnings.ts";
 
 const form = ref<Record<string, any>>({});
 const proxyText = ref("");
@@ -50,6 +51,17 @@ function proxyDisplayText(text: unknown): string {
   return splitProxyLines(text).join("\n");
 }
 
+/** Builds the settings payload with a valid Clash port cap for persistence. */
+function settingsPayload(): Record<string, any> {
+  const payload = { ...form.value };
+  const maxPorts = Math.trunc(Number(payload.clashProxyMaxPorts));
+  payload.clashProxyMaxPorts = Number.isFinite(maxPorts) ? Math.min(64, Math.max(1, maxPorts)) : 3;
+  return payload;
+}
+
+/** Computes advisory warnings for direct connections and shared proxy exits. */
+const settingsWarnings = computed(() => buildProxySettingsWarnings(form.value));
+
 /** Runs a UI action with shared status/error clearing and error capture. */
 async function run(fn: () => Promise<void>) {
   msg.value = err.value = "";
@@ -68,7 +80,7 @@ const load = () =>
 const saveProxy = () =>
   run(async () => {
     form.value = await api.saveSettings({
-      ...form.value,
+      ...settingsPayload(),
       https_proxy: normalizeProxyText(proxyText.value),
     });
     proxyText.value = proxyDisplayText(form.value.https_proxy);
@@ -76,14 +88,14 @@ const saveProxy = () =>
   });
 const clearProxy = () =>
   run(async () => {
-    form.value = await api.saveSettings({ ...form.value, https_proxy: "" });
+    form.value = await api.saveSettings({ ...settingsPayload(), https_proxy: "" });
     proxyText.value = "";
     testOutput.value = "";
     msg.value = "代理配置已清空";
   });
 const saveApi = () =>
   run(async () => {
-    form.value = await api.saveSettings(form.value);
+    form.value = await api.saveSettings(settingsPayload());
     msg.value = "代理 API 配置已保存";
   });
 const testProxy = () =>
@@ -116,7 +128,7 @@ const fetchFromApi = () =>
   });
 const saveStrategy = () =>
   run(async () => {
-    form.value = await api.saveSettings(form.value);
+    form.value = await api.saveSettings(settingsPayload());
     msg.value = "代理策略已保存";
   });
 
@@ -281,6 +293,17 @@ onMounted(load);
             class="w-full"
           />
         </UFormField>
+        <UFormField label="Clash 代理端口上限（默认 3）">
+          <UInput
+            v-model="form.clashProxyMaxPorts"
+            type="number"
+            min="1"
+            max="64"
+            step="1"
+            class="w-full"
+            data-testid="setting-clashProxyMaxPorts"
+          />
+        </UFormField>
         <UFormField label="抢票并行数">
           <UInput
             v-model="form.h2ConnectionsPerSourceIp"
@@ -326,6 +349,26 @@ onMounted(load);
           label="保存代理策略"
           data-testid="save-proxy-strategy"
           @click="saveStrategy"
+        />
+      </div>
+      <p class="mt-3 text-xs leading-relaxed text-muted">
+        Clash 模式会按账号固定分配独立节点端口，最多使用上方端口上限（默认
+        3，避免节点服务商限流）；账号数超过上限时，新账号会复用当前并发占用最少的端口，同时启动的任务优先保持不同端口。
+      </p>
+      <div
+        v-if="settingsWarnings.length"
+        class="mt-3 space-y-2"
+        data-testid="proxy-settings-warnings"
+      >
+        <UAlert
+          v-for="warning in settingsWarnings"
+          :key="warning"
+          color="warning"
+          variant="soft"
+          icon="i-lucide-triangle-alert"
+          title="代理出口重叠风险"
+          :description="warning"
+          data-testid="proxy-exit-warning"
         />
       </div>
       <UAlert

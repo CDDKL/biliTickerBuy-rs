@@ -17,6 +17,7 @@ import {
   type AccountSummary,
   type Address,
   type PurchaseContext,
+  type Settings,
   type TaskDraft,
   type TaskInfo,
 } from "../lib/api.ts";
@@ -24,6 +25,7 @@ import { beijingNow, validateStartTime, yuan } from "../lib/format.ts";
 import { useHistory } from "../lib/history.ts";
 import { isProjectInputQueryable } from "../lib/projectInput.ts";
 import { useProjectHistory } from "../lib/projectHistory.ts";
+import { buildDraftWarnings, clashMaxPorts } from "../lib/taskWarnings.ts";
 import {
   clearTaskDraft,
   readTaskDraft,
@@ -36,6 +38,8 @@ const props = defineProps<{
   accounts: AccountSummary[];
   defaultUid?: string | null;
   task?: TaskInfo | null;
+  tasks?: TaskInfo[];
+  settings?: Settings;
 }>();
 
 const emit = defineEmits<{
@@ -107,7 +111,7 @@ const buyer = ref(
 );
 const tel = ref(props.task?.tel || (restoredDraft ? restoredDraft.tel : telHistory.latest.value));
 const timeStart = ref(props.task?.time_start ?? restoredDraft?.timeStart ?? "");
-const intervalMs = ref(String(props.task?.interval_ms ?? restoredDraft?.intervalMs ?? 300));
+const intervalMs = ref(String(props.task?.interval_ms ?? restoredDraft?.intervalMs ?? 1000));
 const retryLimit = ref(String(props.task?.retry_limit ?? restoredDraft?.retryLimit ?? 20));
 const maxRounds = ref(
   props.task?.max_rounds != null
@@ -118,6 +122,20 @@ const maxRounds = ref(
 );
 const prearm = ref(props.task?.prearm ?? restoredDraft?.prearm ?? true);
 const notify = ref(props.task?.notify ?? restoredDraft?.notify ?? true);
+const useClashProxy = ref(props.task?.use_clash_proxy ?? restoredDraft?.useClashProxy ?? false);
+const clashPortLimit = computed(() => clashMaxPorts(props.settings ?? {}));
+const draftWarningTask = computed(() => ({
+  id: props.task?.id ?? -1,
+  account_uid: accountUid.value,
+  account_name: props.accounts.find((account) => account.uid === accountUid.value)?.name ?? "",
+  use_clash_proxy: useClashProxy.value,
+  clash_proxy_url: props.task?.clash_proxy_url ?? null,
+  status: "idle",
+}));
+/** Computes contextual warnings for the currently edited draft task. */
+const draftWarnings = computed(() =>
+  buildDraftWarnings(props.tasks ?? [], draftWarningTask.value, props.settings ?? {}),
+);
 const loading = ref(false);
 const saving = ref<"" | "save" | "run">("");
 /** Whether a save or save-and-run action is currently in flight. */
@@ -147,6 +165,7 @@ const draftSnapshot = computed<TaskDraftCache>(() => ({
   maxRounds: maxRounds.value ?? null,
   prearm: prearm.value,
   notify: notify.value,
+  useClashProxy: useClashProxy.value,
 }));
 
 /** Suppresses draft persistence while the form is reset to defaults. */
@@ -176,11 +195,12 @@ function resetAddDraft() {
   buyer.value = buyerHistory.latest.value;
   tel.value = telHistory.latest.value;
   timeStart.value = "";
-  intervalMs.value = "300";
+  intervalMs.value = "1000";
   retryLimit.value = "20";
   maxRounds.value = undefined;
   prearm.value = true;
   notify.value = true;
+  useClashProxy.value = false;
   error.value = "";
   nextTick(() => {
     suppressPersist = false;
@@ -505,6 +525,7 @@ const submit = (runAfterSave = false) =>
         retry_limit: Number(retryLimit.value),
         notify: notify.value,
         prearm: prearm.value,
+        use_clash_proxy: useClashProxy.value,
       };
       if (date.value) draft.date = date.value;
       if (maxRounds.value != null && String(maxRounds.value).trim() !== "") {
@@ -815,6 +836,44 @@ onBeforeUnmount(() => {
               data-testid="prearm"
             />
             <UCheckbox v-model="notify" label="成功后推送" data-testid="notify" />
+            <UCheckbox
+              v-model="useClashProxy"
+              label="使用 Clash 节点独立出口（每个账号固定独立端口）"
+              data-testid="use-clash-proxy"
+            />
+          </div>
+          <p
+            v-if="useClashProxy"
+            class="text-xs leading-relaxed text-muted"
+            data-testid="clash-port-hint"
+          >
+            Clash 模式最多使用
+            {{ clashPortLimit }}
+            个节点端口；同一账号固定使用同一端口，不同账号优先分配不同端口，超出上限时复用当前并发占用最少的端口。
+          </p>
+          <div
+            v-if="draftWarnings.proxyExit.length || draftWarnings.sharedAccount.length"
+            class="space-y-2"
+            data-testid="task-modal-warnings"
+          >
+            <UAlert
+              v-if="draftWarnings.proxyExit.length"
+              color="warning"
+              variant="soft"
+              icon="i-lucide-triangle-alert"
+              title="代理出口重叠风险"
+              :description="draftWarnings.proxyExit.join(' ')"
+              data-testid="modal-proxy-exit-warning"
+            />
+            <UAlert
+              v-if="draftWarnings.sharedAccount.length"
+              color="warning"
+              variant="soft"
+              icon="i-lucide-users-round"
+              title="同一账号重复使用提醒"
+              :description="draftWarnings.sharedAccount.join(' ')"
+              data-testid="modal-same-account-warning"
+            />
           </div>
         </section>
       </div>

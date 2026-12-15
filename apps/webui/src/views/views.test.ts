@@ -103,6 +103,8 @@ const baseTask = {
   max_rounds: null,
   notify: true,
   prearm: true,
+  use_clash_proxy: false,
+  clash_proxy_url: null,
   created_at: 1,
   updated_at: 1,
   status: "success",
@@ -114,6 +116,12 @@ function seedTasksMocks(tasks: object[] = []) {
   mocks.authState.mockResolvedValue(authState);
   mocks.tasks.mockResolvedValue(tasks);
   mocks.time.mockResolvedValue({ timeoffset: 0, source: "local" });
+  mocks.settings.mockResolvedValue({
+    https_proxy: "",
+    proxyIncludeDirect: true,
+    proxyAssignmentStrategy: "balanced",
+    clashProxyMaxPorts: 3,
+  });
   mocks.logs.mockResolvedValue([]);
 }
 
@@ -210,6 +218,8 @@ describe("ProxyTab", () => {
     expect(
       (w.get('[data-testid="setting-https_proxy"]').element as HTMLTextAreaElement).value,
     ).toBe("http://a:1\nhttp://b:2");
+    expect(w.get('[data-testid="proxy-settings-warnings"]').text()).toContain("本地直连出口");
+    expect(w.get('[data-testid="proxy-settings-warnings"]').text()).toContain("均匀分配");
     await w.get('[data-testid="setting-https_proxy"]').setValue("http://c:3\nhttp://d:4");
     await w.get('[data-testid="save-proxy"]').trigger("click");
     await flushPromises();
@@ -231,6 +241,31 @@ describe("ProxyTab", () => {
     expect(
       (w.get('[data-testid="setting-https_proxy"]').element as HTMLTextAreaElement).value,
     ).toBe("http://8.8.8.8:1");
+  });
+
+  it("saves the Clash proxy port cap and warns about balanced overlap", async () => {
+    mocks.settings.mockResolvedValue({
+      https_proxy: "http://1.1.1.1:1,http://2.2.2.2:2",
+      proxyApiUrl: "",
+      proxyApiProtocol: "auto",
+      proxyIncludeDirect: false,
+      proxyAssignmentStrategy: "balanced",
+      clashProxyMaxPorts: 3,
+    });
+    mocks.saveSettings.mockImplementation(async (s: object) => s);
+    const w = mountView(ProxyTab);
+    await flushPromises();
+    expect(
+      (w.get('[data-testid="setting-clashProxyMaxPorts"]').element as HTMLInputElement).value,
+    ).toBe("3");
+    expect(w.get('[data-testid="proxy-settings-warnings"]').text()).toContain("共用同一个代理出口");
+    expect(w.get('[data-testid="proxy-settings-warnings"]').text()).not.toContain("本地直连");
+    await w.get('[data-testid="setting-clashProxyMaxPorts"]').setValue("5");
+    await w.get('[data-testid="save-proxy-strategy"]').trigger("click");
+    await flushPromises();
+    expect(mocks.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ clashProxyMaxPorts: 5 }),
+    );
   });
 });
 
@@ -315,6 +350,9 @@ describe("TasksTab", () => {
     expect(submit.attributes("disabled")).toBeDefined();
     await w.get('[data-testid="time-start"]').setValue("2026-10-01 12:00:00");
     await w.get('[data-testid="interval-ms"]').setValue(250);
+    expect(w.get('[data-testid="use-clash-proxy"]').attributes("aria-checked")).toBe("false");
+    await w.get('[data-testid="use-clash-proxy"]').trigger("click");
+    expect(w.get('[data-testid="use-clash-proxy"]').attributes("aria-checked")).toBe("true");
     expect(submit.attributes("disabled")).toBeUndefined();
 
     mocks.tasks.mockResolvedValue([{ ...baseTask, id: 2, status: "running" }]);
@@ -332,6 +370,7 @@ describe("TasksTab", () => {
         tel: "13800000000",
         time_start: "2026-10-01 12:00:00",
         interval_ms: 250,
+        use_clash_proxy: true,
       }),
     );
     expect(w.find('[data-testid="task-dialog"]').exists()).toBe(false);
@@ -339,7 +378,7 @@ describe("TasksTab", () => {
   });
 
   it("edits a stopped task with prefilled fields", async () => {
-    const idleTask = { ...baseTask, status: "idle", result: null };
+    const idleTask = { ...baseTask, status: "idle", result: null, use_clash_proxy: true };
     seedTasksMocks([idleTask]);
     mocks.project.mockResolvedValue(ctx);
     mocks.updateTask.mockResolvedValue({ ...idleTask, buyer: "李四" });
@@ -353,13 +392,21 @@ describe("TasksTab", () => {
     expect((w.get('[data-testid="task-dialog"]').element as HTMLElement).textContent).toContain(
       "编辑任务",
     );
+    expect(w.get('[data-testid="use-clash-proxy"]').attributes("aria-checked")).toBe("true");
     await w.get('[data-testid="buyer-name"]').setValue("李四");
-    mocks.tasks.mockResolvedValue([{ ...idleTask, buyer: "李四" }]);
+    mocks.tasks.mockResolvedValue([{ ...idleTask, buyer: "李四", use_clash_proxy: false }]);
+    await w.get('[data-testid="use-clash-proxy"]').trigger("click");
+    expect(w.get('[data-testid="use-clash-proxy"]').attributes("aria-checked")).toBe("false");
     await w.get('[data-testid="task-submit"]').trigger("click");
     await flushPromises();
     expect(mocks.updateTask).toHaveBeenCalledWith(
       1,
-      expect.objectContaining({ buyer: "李四", buyer_indices: [0], interval_ms: 300 }),
+      expect.objectContaining({
+        buyer: "李四",
+        buyer_indices: [0],
+        interval_ms: 300,
+        use_clash_proxy: false,
+      }),
     );
     expect(w.get('[role="status"]').text()).toContain("任务已更新");
   });
@@ -385,6 +432,25 @@ describe("TasksTab", () => {
     expect(w.find('[data-testid="task-dialog"]').exists()).toBe(false);
     expect(w.get('[role="status"]').text()).toContain("任务已更新并开始运行");
     expect(w.get('[data-testid="task-card"]').text()).toContain("运行中");
+  });
+
+  it("shows proxy-exit and shared-account warnings on tasks and in the add modal", async () => {
+    seedTasksMocks([
+      { ...baseTask, id: 1, status: "idle", result: null, time_start: "" },
+      { ...baseTask, id: 2, status: "queued", result: null, time_start: "" },
+    ]);
+    const w = mountView(TasksTab);
+    await flushPromises();
+    expect(w.get('[data-testid="task-proxy-exit-warning"]').text()).toContain("本地直连出口");
+    expect(w.get('[data-testid="task-same-account-warning"]').text()).toContain("同一账号");
+    await w.get('[data-testid="add-task"]').trigger("click");
+    const dialog = w.get('[data-testid="task-dialog"]');
+    expect(dialog.find('[data-testid="modal-same-account-warning"]').exists()).toBe(true);
+    expect(dialog.find('[data-testid="modal-proxy-exit-warning"]').text()).toContain(
+      "本地直连出口",
+    );
+    await w.get('[data-testid="use-clash-proxy"]').trigger("click");
+    expect(w.get('[data-testid="clash-port-hint"]').text()).toContain("最多使用 3 个节点端口");
   });
 
   it("prefills task modal fields from history and remembers them after submit", async () => {
@@ -594,6 +660,7 @@ describe("TasksTab", () => {
     await w.get('[data-testid="interval-ms"]').setValue(250);
     await w.get('[data-testid="retry-limit"]').setValue(9);
     await w.get('[data-testid="max-rounds"]').setValue(3);
+    await w.get('[data-testid="use-clash-proxy"]').trigger("click");
     await w.get('[data-testid="task-cancel"]').trigger("click");
     await flushPromises();
     expect(localStorage.getItem(TASK_DRAFT_KEY)).not.toBeNull();
@@ -612,6 +679,7 @@ describe("TasksTab", () => {
     expect((w.get('[data-testid="interval-ms"]').element as HTMLInputElement).value).toBe("250");
     expect((w.get('[data-testid="retry-limit"]').element as HTMLInputElement).value).toBe("9");
     expect((w.get('[data-testid="max-rounds"]').element as HTMLInputElement).value).toBe("3");
+    expect(w.get('[data-testid="use-clash-proxy"]').attributes("aria-checked")).toBe("true");
 
     await w.get('[data-testid="task-clear"]').trigger("click");
     await flushPromises();
@@ -619,9 +687,10 @@ describe("TasksTab", () => {
     expect(w.get('[data-testid="task-dialog"]').text()).not.toContain("BW 2026");
     expect((w.get('[data-testid="project-input"]').element as HTMLInputElement).value).toBe("");
     expect((w.get('[data-testid="time-start"]').element as HTMLInputElement).value).toBe("");
-    expect((w.get('[data-testid="interval-ms"]').element as HTMLInputElement).value).toBe("300");
+    expect((w.get('[data-testid="interval-ms"]').element as HTMLInputElement).value).toBe("1000");
     expect((w.get('[data-testid="retry-limit"]').element as HTMLInputElement).value).toBe("20");
     expect((w.get('[data-testid="max-rounds"]').element as HTMLInputElement).value).toBe("");
+    expect(w.get('[data-testid="use-clash-proxy"]').attributes("aria-checked")).toBe("false");
 
     await w.get('[data-testid="task-cancel"]').trigger("click");
     await flushPromises();
@@ -653,7 +722,7 @@ describe("TasksTab", () => {
     await w.get('[data-testid="add-task"]').trigger("click");
     expect(w.get('[data-testid="task-dialog"]').text()).not.toContain("BW 2026");
     expect((w.get('[data-testid="time-start"]').element as HTMLInputElement).value).toBe("");
-    expect((w.get('[data-testid="interval-ms"]').element as HTMLInputElement).value).toBe("300");
+    expect((w.get('[data-testid="interval-ms"]').element as HTMLInputElement).value).toBe("1000");
     await w.get('[data-testid="task-cancel"]').trigger("click");
     await flushPromises();
   });
