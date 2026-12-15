@@ -98,7 +98,7 @@ test("login → add task → task card → log dialog → edit → export → de
   await expect(card.getByAltText("支付二维码")).toBeVisible();
 
   // Clicking the card body opens its live log dialog.
-  await card.click();
+  await card.getByTestId("task-activity-name").click();
   const logDialog = page.getByTestId("task-log-dialog");
   await expect(logDialog).toBeVisible();
   await expect(page.getByTestId("task-log-state")).toHaveText("实时");
@@ -107,7 +107,7 @@ test("login → add task → task card → log dialog → edit → export → de
   await page.getByTestId("task-log-close").click();
   await expect(logDialog).toHaveCount(0);
 
-  // Card menu: export, edit, restart and delete.
+  // Card actions: edit and restart sit on the card; export and delete stay in the menu.
   await card.getByTestId("task-menu").click();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
@@ -115,18 +115,16 @@ test("login → add task → task card → log dialog → edit → export → de
   ]);
   expect(download.suggestedFilename()).toMatch(/\.json$/);
 
-  await card.getByTestId("task-menu").click();
-  await page.getByTestId("edit-task").click();
+  await card.getByTestId("edit-task").click();
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId("buyer-name")).toHaveValue("张三");
   await page.getByTestId("buyer-name").fill("李四");
   await page.getByTestId("task-submit").click();
   await expect(dialog).toHaveCount(0);
   await expect(card.locator('[data-status="idle"]')).toBeVisible();
-  await expect(card).toContainText("李四");
+  await expect(card.getByTestId("task-buyer")).toHaveText("李四");
 
-  await card.getByTestId("task-menu").click();
-  await page.getByTestId("start-task").click();
+  await card.getByTestId("start-task").click();
   await expect(card.locator('[data-status="success"]')).toBeVisible({ timeout: 30_000 });
 
   await card.getByTestId("task-menu").click();
@@ -471,8 +469,7 @@ test("task modal Clash proxy toggle persists through drafts and edit payloads", 
   await expect(card).toHaveCount(1);
 
   // Edit mode prefills the saved toggle and sends the toggled-off value.
-  await card.getByTestId("task-menu").click();
-  await page.getByTestId("edit-task").click();
+  await card.getByTestId("edit-task").click();
   const dialog = page.getByTestId("task-dialog");
   const toggle = page.getByTestId("use-clash-proxy");
   await expect(dialog).toContainText("使用 Clash 节点独立出口（每个账号固定独立端口）");

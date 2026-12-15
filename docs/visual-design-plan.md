@@ -31,6 +31,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 - The active tab underline is attached to each visible tab trigger (not the shared list-bottom indicator), so it always sits directly under the active tab title.
 - One job per tab/section: 抢票任务, 日志, 代理设置, 推送设置, 检查更新, 常见问题.
 - Task list uses responsive cards; the empty state centers the add-task button (icon + label) with the line "还没有任务，请添加" below it. When non-empty, the add-task button sits at the end of the list.
+- Task cards show the activity name as a single-line truncated title (full name in the tooltip), then labeled info for 票档, 购票人, 账号 and 请求间隔. On-card action buttons provide 编辑任务 and 开始任务/停止任务; the card menu keeps 导出配置 and 删除任务. Status badge stays in the card header.
 - Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
 - The edit-task dialog is available for queued/running tasks too; it shows a warning that saving stops the current run, and the footer offers a secondary "保存修改" action plus a primary "保存并运行" action that restarts the task with the saved settings.
 
@@ -74,3 +75,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Header theme toggle reduced to a single icon-only button that switches theme on click |
 | 2026-12-15 | Task log dialog body uses a fixed `60vh` height instead of `max-h`, so it no longer grows or shrinks with log line count |
 | 2026-12-15 | Header tabs no longer wrap; overflowing tabs collapse into a "更多" secondary dropdown menu inside `UHeader` layout |
+| 2026-12-15 | Task card edit and start/stop buttons moved onto the card; info slimmed to activity name (truncated), ticket tier, buyer, account and request interval |

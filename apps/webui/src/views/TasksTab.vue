@@ -195,30 +195,9 @@ function openLogs(task: TaskInfo) {
   logTask.value = task;
 }
 
-/** Builds the per-card dropdown menu items for a task. */
+/** Builds the per-card dropdown menu items for secondary task actions. */
 function taskMenuItems(task: TaskInfo): DropdownMenuItem[] {
   return [
-    {
-      label: "编辑",
-      icon: "i-lucide-pencil",
-      testId: "edit-task",
-      onSelect: () => openEdit(task),
-    },
-    isActive(task)
-      ? {
-          label: "停止任务",
-          icon: "i-lucide-square",
-          color: "warning",
-          testId: "stop-task",
-          onSelect: () => stopTask(task),
-        }
-      : {
-          label: "开始任务",
-          icon: "i-lucide-play",
-          color: "success",
-          testId: "start-task",
-          onSelect: () => startTask(task),
-        },
     {
       label: "导出配置",
       icon: "i-lucide-download",
@@ -434,13 +413,14 @@ onMounted(() => {
               @keydown.enter="openLogs(t)"
             >
               <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <h4 class="truncate text-sm font-semibold text-highlighted">
+                <div class="min-w-0 flex-1">
+                  <h4
+                    class="truncate text-sm font-semibold text-highlighted"
+                    :title="t.project_name || t.name"
+                    data-testid="task-activity-name"
+                  >
                     {{ t.project_name || t.name }}
                   </h4>
-                  <p class="mt-1 line-clamp-2 text-xs text-muted">
-                    {{ t.ticket_display || t.name }}
-                  </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-1.5">
                   <UBadge
@@ -478,35 +458,81 @@ onMounted(() => {
               </div>
 
               <dl
-                class="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-elevated/60 p-3 text-xs"
+                class="mt-3 grid grid-cols-3 gap-x-3 gap-y-2 rounded-lg bg-elevated/60 p-3 text-xs"
+                data-testid="task-card-info"
               >
+                <div class="col-span-3 min-w-0">
+                  <dt class="text-muted">票档</dt>
+                  <dd
+                    class="mt-0.5 truncate font-medium"
+                    :title="t.ticket_display || t.name"
+                    data-testid="task-ticket"
+                  >
+                    {{ t.ticket_display || t.name }}
+                  </dd>
+                </div>
+                <div class="min-w-0">
+                  <dt class="text-muted">购票人</dt>
+                  <dd
+                    class="mt-0.5 truncate font-medium"
+                    :title="t.buyer || '-'"
+                    data-testid="task-buyer"
+                  >
+                    {{ t.buyer || "-" }}
+                  </dd>
+                </div>
                 <div class="min-w-0">
                   <dt class="text-muted">账号</dt>
-                  <dd class="mt-0.5 truncate font-medium">
+                  <dd
+                    class="mt-0.5 truncate font-medium"
+                    :title="t.account_name || t.account_uid || '-'"
+                    data-testid="task-account"
+                  >
                     {{ t.account_name || t.account_uid || "-" }}
                   </dd>
                 </div>
                 <div class="min-w-0">
-                  <dt class="text-muted">开抢时间</dt>
-                  <dd class="mt-0.5 truncate font-medium">{{ t.time_start || "立即开始" }}</dd>
-                </div>
-                <div class="min-w-0">
-                  <dt class="text-muted">起售时间</dt>
-                  <dd class="mt-0.5 truncate font-medium">{{ t.sale_start || "-" }}</dd>
-                </div>
-                <div class="min-w-0">
                   <dt class="text-muted">请求间隔</dt>
-                  <dd class="mt-0.5 font-medium">{{ t.interval_ms }}ms</dd>
-                </div>
-                <div class="min-w-0">
-                  <dt class="text-muted">重试次数</dt>
-                  <dd class="mt-0.5 font-medium">{{ t.retry_limit }}</dd>
-                </div>
-                <div class="min-w-0">
-                  <dt class="text-muted">联系人</dt>
-                  <dd class="mt-0.5 truncate font-medium">{{ t.buyer || "-" }}</dd>
+                  <dd class="mt-0.5 font-medium" data-testid="task-interval">
+                    {{ t.interval_ms }}ms
+                  </dd>
                 </div>
               </dl>
+
+              <div class="mt-3 flex flex-wrap items-center gap-2" data-testid="task-card-actions">
+                <UButton
+                  color="neutral"
+                  variant="soft"
+                  size="sm"
+                  icon="i-lucide-pencil"
+                  label="编辑任务"
+                  data-testid="edit-task"
+                  @click.stop="openEdit(t)"
+                  @keydown.enter.stop
+                />
+                <UButton
+                  v-if="isActive(t)"
+                  color="warning"
+                  variant="soft"
+                  size="sm"
+                  icon="i-lucide-square"
+                  label="停止任务"
+                  data-testid="stop-task"
+                  @click.stop="stopTask(t)"
+                  @keydown.enter.stop
+                />
+                <UButton
+                  v-else
+                  color="success"
+                  variant="soft"
+                  size="sm"
+                  icon="i-lucide-play"
+                  label="开始任务"
+                  data-testid="start-task"
+                  @click.stop="startTask(t)"
+                  @keydown.enter.stop
+                />
+              </div>
 
               <p
                 v-if="t.result?.message"

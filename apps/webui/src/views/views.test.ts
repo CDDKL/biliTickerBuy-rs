@@ -279,17 +279,25 @@ describe("TasksTab", () => {
     mocks.taskConfig.mockResolvedValue({ buyer: "张三", cookies: [] });
     const w = mountView(TasksTab);
     await flushPromises();
-    expect(w.get('[data-testid="task-card"]').text()).toContain("BW 2026");
-    expect(w.get('[data-testid="task-card"]').text()).toContain("Day1 - VIP");
-    expect(w.get('[data-testid="task-card"]').text()).toContain("抢票成功");
-    expect(w.find('[data-testid="edit-task"]').exists()).toBe(false);
+    const card = w.get('[data-testid="task-card"]');
+    expect(card.get('[data-testid="task-activity-name"]').text()).toBe("BW 2026");
+    expect(card.get('[data-testid="task-ticket"]').text()).toBe("Day1 - VIP - ￥100.0");
+    expect(card.get('[data-testid="task-buyer"]').text()).toBe("张三");
+    expect(card.get('[data-testid="task-account"]').text()).toBe("alpha");
+    expect(card.get('[data-testid="task-interval"]').text()).toBe("300ms");
+    expect(card.text()).toContain("抢票成功");
+    expect(card.find('[data-testid="edit-task"]').exists()).toBe(true);
+    expect(card.find('[data-testid="start-task"]').exists()).toBe(true);
+    expect(card.find('[data-testid="stop-task"]').exists()).toBe(false);
     const tasksGrid = w.get('[data-testid="tasks"]');
     expect(tasksGrid.element.lastElementChild?.getAttribute("data-testid")).toBe("add-task");
 
     await w.get('[data-testid="task-menu"]').trigger("click");
-    expect(openMenuText()).toContain("编辑");
     expect(openMenuText()).toContain("导出配置");
     expect(openMenuText()).toContain("删除任务");
+    expect(openMenuText()).not.toContain("编辑");
+    expect(openMenuText()).not.toContain("开始任务");
+    expect(openMenuText()).not.toContain("停止任务");
     clickMenuItem("export-task");
     await flushPromises();
     expect(mocks.taskConfig).toHaveBeenCalledWith(1);
@@ -384,8 +392,7 @@ describe("TasksTab", () => {
     mocks.updateTask.mockResolvedValue({ ...idleTask, buyer: "李四" });
     const w = mountView(TasksTab);
     await flushPromises();
-    await w.get('[data-testid="task-menu"]').trigger("click");
-    clickMenuItem("edit-task");
+    await w.get('[data-testid="edit-task"]').trigger("click");
     await flushPromises();
     expect(mocks.project).toHaveBeenCalledWith("77", undefined, "10001");
     expect((w.get('[data-testid="buyer-name"]').element as HTMLInputElement).value).toBe("张三");
@@ -419,8 +426,10 @@ describe("TasksTab", () => {
     mocks.startTask.mockResolvedValue({ ...runningTask, buyer: "李四" });
     const w = mountView(TasksTab);
     await flushPromises();
-    await w.get('[data-testid="task-menu"]').trigger("click");
-    clickMenuItem("edit-task");
+    const card = w.get('[data-testid="task-card"]');
+    expect(card.find('[data-testid="stop-task"]').exists()).toBe(true);
+    expect(card.find('[data-testid="start-task"]').exists()).toBe(false);
+    await card.get('[data-testid="edit-task"]').trigger("click");
     await flushPromises();
     expect(w.get('[data-testid="edit-running-alert"]').text()).toContain("保存并运行");
     await w.get('[data-testid="buyer-name"]').setValue("李四");
@@ -432,6 +441,29 @@ describe("TasksTab", () => {
     expect(w.find('[data-testid="task-dialog"]').exists()).toBe(false);
     expect(w.get('[role="status"]').text()).toContain("任务已更新并开始运行");
     expect(w.get('[data-testid="task-card"]').text()).toContain("运行中");
+  });
+
+  it("runs start and stop actions from the task card without opening logs", async () => {
+    const runningTask = { ...baseTask, status: "running", result: null };
+    seedTasksMocks([runningTask]);
+    mocks.stopTask.mockResolvedValue({ id: 1 });
+    mocks.startTask.mockResolvedValue({ ...runningTask, status: "running" });
+    const w = mountView(TasksTab);
+    await flushPromises();
+    mocks.tasks.mockResolvedValue([{ ...runningTask, status: "stopped", result: null }]);
+    await w.get('[data-testid="stop-task"]').trigger("click");
+    await flushPromises();
+    expect(mocks.stopTask).toHaveBeenCalledWith(1);
+    expect(w.find('[data-testid="task-log-dialog"]').exists()).toBe(false);
+    expect(w.get('[role="status"]').text()).toContain("已发送停止请求");
+    expect(w.find('[data-testid="start-task"]').exists()).toBe(true);
+
+    mocks.tasks.mockResolvedValue([runningTask]);
+    await w.get('[data-testid="start-task"]').trigger("click");
+    await flushPromises();
+    expect(mocks.startTask).toHaveBeenCalledWith(1);
+    expect(w.find('[data-testid="task-log-dialog"]').exists()).toBe(false);
+    expect(w.find('[data-testid="stop-task"]').exists()).toBe(true);
   });
 
   it("shows proxy-exit and shared-account warnings on tasks and in the add modal", async () => {
