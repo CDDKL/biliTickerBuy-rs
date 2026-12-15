@@ -71,3 +71,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Inactive tabs are KeepAlive-cached without staying in the DOM, so hidden push-settings password fields no longer trigger browser save-account prompts from the task modal |
 | 2026-12-15 | Browser tab favicon and Apple touch icon now use the same icon asset as the macOS Dock icon |
 | 2026-12-15 | Header theme toggle reduced to a single icon-only button that switches theme on click |
+| 2026-12-15 | Task log dialog body uses a fixed `60vh` height instead of `max-h`, so it no longer grows or shrinks with log line count |

@@ -90,7 +90,7 @@ onBeforeUnmount(() => {
     <template #body>
       <div
         ref="box"
-        class="log-panel max-h-[60vh] overflow-auto rounded-xl border border-default bg-elevated/60 p-3"
+        class="log-panel h-[60vh] overflow-auto rounded-xl border border-default bg-elevated/60 p-3"
         data-testid="task-log"
       >
         <div
