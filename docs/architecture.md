@@ -2,7 +2,7 @@
 
 ## Overview
 
-biliTickerBuy buys tickets on Bilibili 会员购 (show.bilibili.com). Version 0.1.0
+biliTickerBuy buys tickets on Bilibili 会员购 (show.bilibili.com). Version 0.2.0
 is released from this repository as a Rust Cargo workspace under `crates/` plus
 a Vue 3 Web UI (`apps/webui`, pnpm workspace driven by vite-plus `vp`) served by
 a local Rust HTTP API (`btb-server`, axum, binds `127.0.0.1` by default). The
@@ -105,7 +105,7 @@ the explicit browser export action. Normal task/config responses never include c
 ## Release, packaging and CI/CD
 
 - Version: Cargo workspace version and `btb-server /api/health` / `btb --version`
-  are `0.1.0`; the first independent release tag is `v0.1.0`.
+  are `0.2.0`; the first independent release tag is `v0.1.0`.
 - Release artifacts (`v*.*.*` tags): `biliTickerBuy-<tag>-<platform>.tar.gz|zip`
   for `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`,
   `windows-x86_64`. Each package contains `btb-server`, `btb`, built `web/`

@@ -111,7 +111,7 @@ docker run -d \
 如果使用固定版本，将 `latest` 替换为目标版本标签，例如：
 
 ```bash
-ghcr.io/cddkl/bilitickerbuy-rs:v0.1.0
+ghcr.io/cddkl/bilitickerbuy-rs:v0.2.0
 ```
 
 使用 `docker compose` 时，修改镜像标签后执行：
