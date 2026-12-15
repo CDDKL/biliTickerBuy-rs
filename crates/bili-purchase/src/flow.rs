@@ -3,6 +3,7 @@
 //! NTP-corrected clock → prepare → createV2 (retry / re-prepare / terminal) →
 //! payment info. Every prepare and createV2 request passes one shared token-bucket
 //! limiter, and throttling responses (900001/412/429) back off exponentially.
+use crate::buy_refresh_count::{RefreshCountScheduler, DEFAULT_REFRESH_INTERVAL_MAX_COUNT, DEFAULT_REFRESH_INTERVAL_MIN_COUNT};
 use crate::ctoken::{
     generate_browser_window_state, init_ctoken_state, sim_ctoken_state, BrowserWindowState,
 };
@@ -109,6 +110,14 @@ pub struct BuyOptions {
     pub page_gate: Option<PageGateOptions>,
     /// Run pre-arm checks (login, project, warm-up) before waiting.
     pub prearm: bool,
+    /// Minimum number of create attempts between periodic project re-checks.
+    pub refresh_interval_min_count: i64,
+    /// Maximum number of create attempts between periodic project re-checks.
+    pub refresh_interval_max_count: i64,
+    /// Internal create-order request transport strategy (`standard` or `local_fanout`).
+    pub create_request_proxy_strategy: String,
+    /// H2 connection count per source IP for local fan-out create requests.
+    pub h2_connections_per_source_ip: usize,
 }
 impl Default for BuyOptions {
     fn default() -> Self {
@@ -125,6 +134,10 @@ impl Default for BuyOptions {
             max_rounds: None,
             page_gate: None,
             prearm: true,
+            refresh_interval_min_count: DEFAULT_REFRESH_INTERVAL_MIN_COUNT,
+            refresh_interval_max_count: DEFAULT_REFRESH_INTERVAL_MAX_COUNT,
+            create_request_proxy_strategy: "standard".to_string(),
+            h2_connections_per_source_ip: bili_http::H2CLIENT_CONNECTIONS_PER_SOURCE_IP,
         }
     }
 }
@@ -342,6 +355,34 @@ impl<'a> Buyer<'a> {
         Ok(())
     }
 
+    /// Fetches project detail again and prewarms the H2 connection (pure pull,
+    /// called from the periodic counter and the `100001` maintenance path).
+    fn refresh_hot_and_warm(&mut self, out: &mut dyn FnMut(BuyEvent)) -> Result<(), String> {
+        let show = self.client.endpoints.show.clone();
+        let pid = self
+            .tickets
+            .get("project_id")
+            .map(value_to_plain)
+            .unwrap_or_default();
+        out(ev("status", "预热/复检：开始拉取项目详情并预热连接"));
+        let v = self
+            .client
+            .get_json(&format!(
+                "{show}/api/ticket/project/getV2?version=134&id={pid}&project_id={pid}"
+            ))
+            .map_err(|e| format!("循环内项目详情复检失败: {e}"))?;
+        if v.pointer("/data/hotProject") == Some(&json!(true))
+            && self.tickets.get("is_hot_project") != Some(&json!(true))
+        {
+            self.tickets.insert("is_hot_project".into(), json!(true));
+            out(ev("status", "预热/复检：检测到 hotProject=True，已升级为 hot 抢票策略"));
+        } else {
+            out(ev("status", "预热/复检完成。"));
+        }
+        self.client.prewarm_h2_connection(&format!("{show}/"));
+        Ok(())
+    }
+
     pub fn run(&mut self, out: &mut dyn FnMut(BuyEvent)) -> Result<BuyOutcome, String> {
         let run_start = Instant::now();
         if self.opts.prearm {
@@ -424,6 +465,10 @@ impl<'a> Buyer<'a> {
         let mall = self.client.endpoints.mall.clone();
         let retry_limit = self.opts.retry_limit.max(1);
         let mut token_payload = build_token_payload(&self.tickets);
+        let mut refresh_scheduler = RefreshCountScheduler::new(
+            self.opts.refresh_interval_min_count,
+            self.opts.refresh_interval_max_count,
+        );
         let mut rounds = 0usize;
         while self.is_running() {
             if let Some(m) = self.opts.max_rounds {
@@ -538,6 +583,13 @@ impl<'a> Buyer<'a> {
                         Sent::Json(ret) => {
                             let err = errno(&ret).unwrap_or(-1);
                             outcome.set_response(err, ret.clone());
+                            self.client.handle_100001(err);
+                            if err == 100001 {
+                                if let Err(e) = self.refresh_hot_and_warm(out) {
+                                    out(ev("status", format!("循环内项目详情复检失败（忽略）：{e}")));
+                                }
+                                refresh_scheduler.on_100001();
+                            }
                             if is_create_success(&ret, err) {
                                 out(BuyEvent {
                                     kind: "success",
@@ -651,6 +703,11 @@ impl<'a> Buyer<'a> {
                     attempt += 1;
                     if reprepare {
                         break;
+                    }
+                    if refresh_scheduler.tick() {
+                        if let Err(e) = self.refresh_hot_and_warm(out) {
+                            out(ev("status", format!("循环内项目详情复检失败（忽略）：{e}")));
+                        }
                     }
                     if !pause.is_zero() {
                         std::thread::sleep(pause);
