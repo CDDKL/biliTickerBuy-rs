@@ -1,6 +1,6 @@
 # 自建代理指南
 
-本文介绍如何在 Ubuntu / Debian 服务器上使用 Squid 搭建一个最基础的 HTTP 代理，供 `biliTickerBuy` 在出现风控时切换使用。
+本文介绍如何在 Ubuntu / Debian 服务器上使用 Squid 搭建一个最基础的 HTTP 代理，供 `biliTickerBuy-rs` 在出现风控时切换使用。
 
 ## 适用场景
 
@@ -85,9 +85,9 @@ curl -x http://proxyuser:proxypass@服务器公网IP:8080 https://api.bilibili.c
 
 如果能返回 JSON，说明代理基本可用。
 
-也可以直接填到 `biliTickerBuy` 的“代理设置”里，再点击“测试代理连通性”。
+也可以直接填到 `biliTickerBuy-rs` 的“代理设置”里，再点击“测试代理连通性”。
 
-## 在 biliTickerBuy 中怎么填写
+## 在 biliTickerBuy-rs 中怎么填写
 
 推荐每行填写一个代理。例如：
 

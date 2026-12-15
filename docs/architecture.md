@@ -2,17 +2,16 @@
 
 ## Overview
 
-biliTickerBuy buys tickets on Bilibili 会员购 (show.bilibili.com). Version 0.2.0
-is released from this repository as a Rust Cargo workspace under `crates/` plus
-a Vue 3 Web UI (`apps/webui`, pnpm workspace driven by vite-plus `vp`) served by
-a local Rust HTTP API (`btb-server`, axum, binds `127.0.0.1` by default). The
-legacy Python/Gradio implementation remains at the repo root as a behavior
-reference and is not part of the Rust release packages.
-
-The repository is an independent rewrite based on
-[mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy); full commit
-history and upstream authorship are preserved. The `upstream` remote is kept
-fetch-only (`no_push`) to review and merge upstream features/fixes.
+biliTickerBuy-rs is a Rust rewrite of the upstream
+[mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) project. It
+buys tickets on Bilibili 会员购 (show.bilibili.com). Version 0.2.0 is released
+from this repository as a Rust Cargo workspace under `crates/` plus a Vue 3 Web
+UI (`apps/webui`, pnpm workspace driven by vite-plus `vp`) served by a local
+Rust HTTP API (`btb-server`, axum, binds `127.0.0.1` by default). The legacy
+Python/Gradio implementation remains at the repo root as a behavior reference
+and is not part of the Rust release packages. Full commit history and upstream
+authorship are preserved; the `upstream` remote is kept fetch-only (`no_push`)
+to review and merge upstream features/fixes.
 
 ```
 Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili-* crates ──▶ Bilibili

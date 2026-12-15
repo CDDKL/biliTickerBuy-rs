@@ -4,7 +4,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 ## Product / brand
 
-- Product name: biliTickerBuy
+- Product name: biliTickerBuy-rs
 - Platforms: web (static Vue 3 bundle served locally by `btb-server`, port 7860)
 - App / favicon mark: browser tab favicon and Apple touch icon are generated from `assets/icon.icns` (the same icon used by the macOS app bundle Dock icon), served from `apps/webui/public/`.
 - One-sentence visual direction: a calm, dense ticket-buying control console with a single sticky header and card-based task management.

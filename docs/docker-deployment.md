@@ -1,6 +1,6 @@
 # Docker 部署指南
 
-本文说明如何使用 GitHub Container Registry 中的 `biliTickerBuy` Rust 版本镜像部署服务。
+本文说明如何使用 GitHub Container Registry 中基于上游项目 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造的 `biliTickerBuy-rs` 镜像部署服务。
 
 当前镜像地址：
 

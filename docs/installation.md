@@ -1,6 +1,6 @@
 # 安装指南
 
-本文档适用于 Rust 重写版本的 `biliTickerBuy`（由本仓库独立发布）。当前版本为 `v0.2.0`。
+本文档适用于基于上游项目 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造的 `biliTickerBuy-rs`（由本仓库独立发布）。当前版本为 `v0.2.0`。
 
 ## 系统要求
 

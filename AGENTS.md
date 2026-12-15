@@ -6,7 +6,7 @@ This repo was set up as a **personal / push-owned** project. The short continue 
 
 ## Project overview
 
-biliTickerBuy-rs — a Rust rewrite of biliTickerBuy with a bundled Vue 3 Web UI.
+biliTickerBuy-rs — a Rust rewrite of the upstream [biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) with a bundled Vue 3 Web UI.
 
 - Rust workspace under `crates/` (`btb-server` serves the API and static Web UI; `btb-cli` is the launcher binary).
 - Vue 3 + Nuxt UI v4 + Tailwind CSS v4 frontend under `apps/webui/`, built with vite-plus (`vp`).

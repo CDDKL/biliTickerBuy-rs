@@ -1,6 +1,6 @@
 # Rust 重写进度 (Rust rewrite status)
 
-从 `v0.1.0` 开始，Rust 版本（`crates/` Cargo workspace + `apps/webui`）作为本仓库的主发布版本，提供各平台预编译包和 Docker 镜像；Python 代码原地保留作为行为参考与对照实现。上游贡献历史完整保留，`upstream` 远程仅用于查看和同步上游的新功能与修复。
+`biliTickerBuy-rs` 是基于上游项目 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行的 Rust 化改造项目。从 `v0.1.0` 开始，Rust 版本（`crates/` Cargo workspace + `apps/webui`）作为本仓库的主发布版本，提供各平台预编译包和 Docker 镜像；Python 代码原地保留作为行为参考与对照实现。上游贡献历史完整保留，`upstream` 远程仅用于查看和同步上游的新功能与修复。
 架构与发布流程见 [architecture.md](architecture.md)，安装方式见 [installation.md](installation.md)。
 
 ## 已移植 / 待移植

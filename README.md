@@ -2,7 +2,7 @@
   <a href="https://github.com/CDDKL/biliTickerBuy-rs" target="_blank">
     <img width="160" src="assets/icon.ico" alt="logo">
   </a>
-  <h2>biliTickerBuy</h2>
+  <h2>biliTickerBuy-rs</h2>
 
 <p>
   <!-- GitHub Release Version -->
@@ -19,7 +19,7 @@
   </a>
 </p>
 
-这是一个开源免费、简单易用的 B 站会员购辅助工具。当前版本使用 Rust 重写了购票核心，并通过自带的 Vue 3 Web UI 提供本地操作界面。
+本仓库是基于上游仓库 [biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 改造的 Rust 版本：购票核心使用 Rust 重写，控制面板页面也使用 Vue 3 重新实现，相比上游版本显著降低了内存占用。
 
 </div>
 
@@ -28,7 +28,7 @@
 - **Rust 后端**：Cargo workspace（`crates/`）包含活动/票档查询、扫码登录与多账号管理、准备/下单循环、限速与退避、推送通知、代理池、校时、更新检查等模块。
 - **内置 Web UI**：`apps/webui` 使用 Vue 3 + TypeScript + Nuxt UI（vite-plus 驱动），由 `btb-server` 在本地托管并代理 `/api`。
 - **独立发布**：从 `v0.1.0` 开始由本仓库独立构建和发布 Windows、Linux、macOS 预编译包及 Docker 镜像。
-- **历史与上游**：本项目基于上游 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 重写，保留完整的提交历史和原作者贡献。仓库保留 `upstream` 远程用于发现并同步上游的新功能与修复（默认禁止向 `upstream` 推送）。
+- **历史与上游**：本项目基于上游 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造，保留完整的提交历史和原作者贡献。仓库保留 `upstream` 远程用于发现并同步上游的新功能与修复（默认禁止向 `upstream` 推送）。
 
 ## 🚀 快速开始
 
@@ -131,7 +131,7 @@ git merge upstream/main
 本项目遵循 PolyForm Noncommercial License 1.0.0 许可协议，仅供个人学习与研究使用。未经作者书面授权，不得用于任何商业用途、商业服务、代抢服务或其他营利行为。严禁将本项目用于违法行为或违反相关平台规则的用途。由此产生的一切后果均由使用者自行承担，与作者无关。
 若您 fork 或使用本项目，请务必遵守相关法律法规与目标平台规则。
 
-本项目基于 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 重写，原始版权与许可声明保留在 [LICENSE](./LICENSE) 中。
+本项目基于 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造，原始版权与许可声明保留在 [LICENSE](./LICENSE) 中。
 
 ## 🛡️ 平台尊重声明
 
