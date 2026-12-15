@@ -54,7 +54,12 @@ const themeIcon = computed(() => (theme.mode.value === "dark" ? "i-lucide-moon" 
             variant="link"
             color="primary"
             class="min-w-0 flex-1"
-            :ui="{ list: 'flex-wrap', trigger: 'px-2.5 py-1.5' }"
+            :ui="{
+              list: 'flex-wrap',
+              indicator: 'hidden',
+              trigger:
+                'px-2.5 py-1.5 data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:bottom-0 data-[state=active]:after:h-0.5 data-[state=active]:after:rounded-full data-[state=active]:after:bg-primary data-[state=active]:after:content-[\'\']',
+            }"
           />
 
           <UButton

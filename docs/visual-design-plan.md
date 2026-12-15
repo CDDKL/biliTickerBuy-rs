@@ -26,6 +26,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 - Content is centered in a `max-w-6xl` column inside a `min-h-screen` page.
 - Sticky header (`z-30`, `border-b border-default`) holds brand, `UTabs` link-style navigation, and the theme toggle. Popups/dialogs must stack above the header (dialog overlay z-index is kept higher than the header).
+- The active tab underline is attached to each tab trigger (not the shared list-bottom indicator), so when the header wraps to multiple rows the underline stays directly under the active tab title.
 - One job per tab/section: 抢票任务, 日志, 代理设置, 推送设置, 检查更新, 常见问题.
 - Task list uses responsive cards; the empty state centers the add-task button (icon + label) with the line "还没有任务，请添加" below it. When non-empty, the add-task button sits at the end of the list.
 - Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
@@ -65,3 +66,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Theme toggle switches only between dark and light; first visit follows the OS color scheme |
 | 2026-12-15 | Default task request interval raised to 1000ms in the add/edit modal |
 | 2026-12-15 | Per-task Clash proxy egress toggle/hint, task and modal conflict warnings, and `clashProxyMaxPorts` setting with proxy-tab warnings |
+| 2026-12-15 | Active header tab underline hugs the tab trigger so wrapped header rows keep the underline under the active title |
