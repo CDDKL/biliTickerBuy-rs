@@ -31,6 +31,7 @@ test.py
 !app_cmd/config
 # Rust
 /target
+.cargo/
 
 # JS workspace (pnpm + vite-plus); `*.json` above is for legacy runtime data
 node_modules
