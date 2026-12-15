@@ -70,8 +70,9 @@ const themeIcon = computed(() => (theme.mode.value === "dark" ? "i-lucide-moon" 
             color="neutral"
             variant="subtle"
             size="sm"
+            square
             :icon="themeIcon"
-            :label="`主题：${theme.label.value}`"
+            :aria-label="`切换主题（当前：${theme.label.value}）`"
             :title="`主题：${theme.label.value}`"
             @click="theme.toggle()"
           />
