@@ -1,24 +1,47 @@
-import { useColorMode, useCycleList } from "@vueuse/core";
+import { useColorMode } from "@vueuse/core";
 import { computed, watch } from "vue";
 
-export type ThemeMode = "auto" | "dark" | "light";
-export const THEME_MODES: ThemeMode[] = ["auto", "dark", "light"];
+export type ThemeMode = "dark" | "light";
 
 /**
- * Dark-first theme; `auto` follows prefers-color-scheme.
- * Writes `data-theme` for app tests and toggles the `.dark` class used by Nuxt UI.
+ * Resolves the first-visit theme from persisted storage, falling back to the
+ * operating system's `prefers-color-scheme` setting.
+ */
+function initialThemeMode(): ThemeMode {
+  try {
+    const stored = window.localStorage.getItem("btb-theme");
+    if (stored === "dark" || stored === "light") return stored;
+  } catch {
+    // Ignore storage errors (for example in restricted browser contexts).
+  }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+/**
+ * Theme that follows the OS preference on first visit, then toggles explicitly
+ * between dark and light. Writes `data-theme` for app tests and toggles the
+ * `.dark` class used by Nuxt UI.
  */
 export function useTheme() {
-  const mode = useColorMode({
+  const mode = useColorMode<ThemeMode>({
     attribute: "data-theme",
     storageKey: "btb-theme",
-    initialValue: "auto",
-    emitAuto: true,
+    initialValue: initialThemeMode,
+    emitAuto: false,
   });
-  const { state, next } = useCycleList(THEME_MODES, {
-    initialValue: mode.store.value as ThemeMode,
+
+  /** Resolved light or dark theme exposed to the UI. */
+  const state = computed<ThemeMode>({
+    get: () => (mode.state.value === "light" ? "light" : "dark"),
+    set: (value) => {
+      mode.value = value;
+    },
   });
-  watch(state, (v) => (mode.value = v));
+
+  /** Switches between dark and light themes. */
+  function toggle() {
+    state.value = state.value === "dark" ? "light" : "dark";
+  }
 
   /** Keeps Tailwind's `.dark` class in sync with the resolved color mode. */
   const syncDarkClass = (resolved: string) => {
@@ -26,6 +49,6 @@ export function useTheme() {
   };
   watch(mode.state, syncDarkClass, { immediate: true });
 
-  const label = computed(() => ({ auto: "跟随系统", dark: "深色", light: "浅色" })[state.value]);
-  return { mode: state, resolved: mode.state, next, label };
+  const label = computed(() => (state.value === "dark" ? "深色" : "浅色"));
+  return { mode: state, resolved: mode.state, toggle, label };
 }

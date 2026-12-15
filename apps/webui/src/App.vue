@@ -24,15 +24,8 @@ const current = computed<TabId>({
 /** Tab metadata in the shape expected by UTabs (without internal view components). */
 const tabItems = computed(() => tabs.map(({ id, label, icon }) => ({ label, value: id, icon })));
 
-/** Maps the current theme label to a matching Lucide icon. */
-const themeIcon = computed(
-  () =>
-    ({
-      跟随系统: "i-lucide-monitor",
-      深色: "i-lucide-moon",
-      浅色: "i-lucide-sun",
-    })[theme.label.value] ?? "i-lucide-sun",
-);
+/** Maps the active theme to a matching Lucide icon. */
+const themeIcon = computed(() => (theme.mode.value === "dark" ? "i-lucide-moon" : "i-lucide-sun"));
 </script>
 
 <template>
@@ -72,7 +65,7 @@ const themeIcon = computed(
             :icon="themeIcon"
             :label="`主题：${theme.label.value}`"
             :title="`主题：${theme.label.value}`"
-            @click="theme.next()"
+            @click="theme.toggle()"
           />
         </div>
       </header>

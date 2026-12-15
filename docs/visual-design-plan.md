@@ -7,7 +7,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 - Product name: biliTickerBuy
 - Platforms: web (static Vue 3 bundle served locally by `btb-server`, port 7860)
 - One-sentence visual direction: a calm, dense ticket-buying control console with a single sticky header and card-based task management.
-- Dark theme first (the default `auto` mode follows `prefers-color-scheme` and prefers dark); a light theme is supported through the same Nuxt UI tokens.
+- Dark and light themes share the same Nuxt UI tokens. First visit follows `prefers-color-scheme`; the header toggle then switches explicitly between dark and light.
 - UI stack: Vue 3 + Nuxt UI v4 components (`@nuxt/ui`), Tailwind CSS v4 tokens (`--ui-bg`, `--ui-text`, `bg-default`, `text-default`, `bg-primary`), Lucide icons via `@iconify-json/lucide`.
 
 ## Typography
@@ -54,3 +54,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Initial plan filled in from the existing Vue 3 / Nuxt UI v4 Web UI |
 | 2026-12-15 | Task edit dialog supports active tasks and adds a primary "保存并运行" footer action |
 | 2026-12-15 | Each header tab maps to its own `vue-router` path (`/tasks`, `/log`, `/proxy`, `/settings`, `/update`, `/problems`) |
+| 2026-12-15 | Theme toggle switches only between dark and light; first visit follows the OS color scheme |

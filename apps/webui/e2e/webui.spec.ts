@@ -4,18 +4,25 @@ test.describe.configure({ mode: "serial" });
 
 const tab = (name: string) => `role=tab[name="${name}"]`;
 
-test("theme: dark first, toggles to light", async ({ page }) => {
+test("theme: first visit follows system, toggles dark/light", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
   const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "light");
+
+  await page.evaluate(() => localStorage.clear());
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
   await expect(html).toHaveAttribute("data-theme", "dark");
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const dark = await bg();
-  await page.getByTestId("theme-toggle").click(); // auto → dark
   await page.getByTestId("theme-toggle").click(); // dark → light
   await expect(html).toHaveAttribute("data-theme", "light");
   expect(await bg()).not.toBe(dark);
   await page.reload();
   await expect(html).toHaveAttribute("data-theme", "light");
+  await page.getByTestId("theme-toggle").click(); // light → dark
+  await expect(html).toHaveAttribute("data-theme", "dark");
 });
 
 test("login → add task → task card → log dialog → edit → export → delete", async ({
