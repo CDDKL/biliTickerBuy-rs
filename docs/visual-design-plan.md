@@ -1,0 +1,53 @@
+# Visual design plan
+
+Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this file when UI meaningfully changes or when guidance here is wrong or thin.
+
+## Product / brand
+
+- Product name: biliTickerBuy
+- Platforms: web (static Vue 3 bundle served locally by `btb-server`, port 7860)
+- One-sentence visual direction: a calm, dense ticket-buying control console with a single sticky header and card-based task management.
+- Dark theme first (the default `auto` mode follows `prefers-color-scheme` and prefers dark); a light theme is supported through the same Nuxt UI tokens.
+- UI stack: Vue 3 + Nuxt UI v4 components (`@nuxt/ui`), Tailwind CSS v4 tokens (`--ui-bg`, `--ui-text`, `bg-default`, `text-default`, `bg-primary`), Lucide icons via `@iconify-json/lucide`.
+
+## Typography
+
+- Display / hero: no marketing hero; brand mark is the header title `biliTickerBuy` (`text-base font-semibold tracking-tight`) with subtitle `B 站抢票控制台` (`text-xs text-muted`).
+- Body / UI: `"Inter", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`.
+- Log output: monospace stack (`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`) at `12px`, `line-height: 1.65`, with `.log-line` preserving line breaks and long tokens.
+
+## Color
+
+- Design tokens: Nuxt UI CSS variables (`--ui-bg`, `--ui-text`, `--ui-primary`, etc.) applied via Tailwind utilities (`bg-default`, `text-default`, `text-muted`, `border-default`, `text-primary`).
+- Background treatment: flat `var(--ui-bg)` surface; the sticky header uses `bg-default/85` with `backdrop-blur` for a subtle translucency over scrolled content.
+- Accents: single primary accent from Nuxt UI (`primary`), used sparingly for the brand tile (`bg-primary/15`, `ring-primary/25`), active tab link, and primary action buttons. Avoid adding new ad-hoc palettes; stay within Nuxt UI semantic colors (`primary`, `neutral`, `success`, `warning`, `error`).
+
+## Layout principles
+
+- Content is centered in a `max-w-6xl` column inside a `min-h-screen` page.
+- Sticky header (`z-30`, `border-b border-default`) holds brand, `UTabs` link-style navigation, and the theme toggle. Popups/dialogs must stack above the header (dialog overlay z-index is kept higher than the header).
+- One job per tab/section: 抢票任务, 日志, 代理设置, 推送设置, 检查更新, 常见问题.
+- Task list uses responsive cards; the empty state centers the add-task button (icon + label) with the line "还没有任务，请添加" below it. When non-empty, the add-task button sits at the end of the list.
+- Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
+
+## Motion
+
+- Intentional motions: sticky header backdrop blur, Nuxt UI default hover/active transitions on buttons and tabs, dialog open/close transitions.
+- What not to animate: log streaming output, polling status indicators, and list data refreshes (avoid flicker/scroll-jump while tasks run).
+
+## Key screens
+
+| Screen / route | Platform | Purpose | Notes |
+| --- | --- | --- | --- |
+| 抢票任务 (`tasks`) | Web | Task cards, account summary, add-task dialog | Default tab; empty state centers add button |
+| 日志 (`log`) | Web | Live task log panel | `.log-panel` monospace styling |
+| 代理设置 (`proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column |
+| 推送设置 (`settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
+| 检查更新 (`update`) | Web | Update check and download info | Links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
+| 常见问题 (`problems`) | Web | Troubleshooting guidance and issue tracker link | Links to repository issue tracker |
+
+## Iteration log
+
+| Date | Change |
+| --- | --- |
+| 2026-12-15 | Initial plan filled in from the existing Vue 3 / Nuxt UI v4 Web UI |
