@@ -64,7 +64,7 @@ test("login → add task → task card → log dialog → edit → export → de
   await listClose.click();
   await expect(listDialog).toHaveCount(0);
 
-  await expect(page.getByRole("button", { name: "切换" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "切换", exact: true })).toHaveCount(0);
   await expect(page.locator(tab("生成配置"))).toHaveCount(0);
   await expect(page.locator(tab("操作抢票"))).toHaveCount(0);
 
@@ -154,7 +154,11 @@ test("login → add task → task card → log dialog → edit → export → de
 
 test("settings persist across reloads", async ({ page }) => {
   await page.goto("/");
+  const settingsLoaded = page.waitForResponse(
+    (response) => response.url().includes("/api/settings") && response.request().method() === "GET",
+  );
   await page.locator(tab("推送设置")).click();
+  await settingsLoaded;
   await page.getByTestId("setting-barkToken").fill("e2e-token");
   await page.getByTestId("setting-notifyRetries").fill("1");
   await page.getByTestId("save-settings").click();
@@ -207,6 +211,40 @@ test("update check and problems tab", async ({ page }) => {
   await page.goto("/proxy");
   await expect(page).toHaveURL(/\/proxy$/);
   await expect(page.locator('section[data-tab="proxy"]')).toBeVisible();
+});
+
+test("header tabs collapse into the overflow menu without wrapping", async ({
+  page,
+  blockedRequests,
+}) => {
+  await page.setViewportSize({ width: 560, height: 720 });
+  await page.goto("/");
+
+  const overflowTrigger = page.getByTestId("tabs-overflow-menu");
+  await expect(overflowTrigger).toBeVisible();
+  const visibleTabs = page.locator('[role="tab"]:visible');
+  const visibleCount = await visibleTabs.count();
+  expect(visibleCount).toBeGreaterThan(0);
+  expect(visibleCount).toBeLessThan(6);
+
+  const triggerBox = await overflowTrigger.boundingBox();
+  const firstTabBox = await visibleTabs.first().boundingBox();
+  expect(triggerBox).not.toBeNull();
+  expect(firstTabBox).not.toBeNull();
+  const rowCenter = firstTabBox!.y + firstTabBox!.height / 2;
+  expect(Math.abs(triggerBox!.y + triggerBox!.height / 2 - rowCenter)).toBeLessThan(4);
+  for (let index = 0; index < visibleCount; index++) {
+    const box = await visibleTabs.nth(index).boundingBox();
+    expect(box).not.toBeNull();
+    expect(Math.abs(box!.y + box!.height / 2 - rowCenter)).toBeLessThan(4);
+  }
+
+  await overflowTrigger.click();
+  await page.getByRole("menuitem", { name: "常见问题" }).click();
+  await expect(page).toHaveURL(/\/problems$/);
+  await expect(page.locator('section[data-tab="problems"]')).toBeVisible();
+  await expect(overflowTrigger).toHaveAttribute("aria-label", "更多标签页（当前标签在菜单中）");
+  expect(blockedRequests).toEqual([]);
 });
 
 test("closes the task modal after querying a multi-date project", async ({

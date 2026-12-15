@@ -25,9 +25,10 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 
 ## Layout principles
 
-- Content is centered in a `max-w-6xl` column inside a `min-h-screen` page.
+- Content is centered in a `max-w-6xl` column inside a `min-h-screen` page using Nuxt UI layout components (`UHeader`, `UMain`, `UContainer`).
 - Sticky header (`z-30`, `border-b border-default`) holds brand, `UTabs` link-style navigation, and the theme toggle. Popups/dialogs must stack above the header (dialog overlay z-index is kept higher than the header).
-- The active tab underline is attached to each tab trigger (not the shared list-bottom indicator), so when the header wraps to multiple rows the underline stays directly under the active tab title.
+- Header tabs never wrap: leading tabs stay on one row while the trailing tabs that no longer fit collapse into a `UDropdownMenu` secondary "更多" menu. When the active route is inside that menu, the trigger is highlighted and the active item is marked in the dropdown.
+- The active tab underline is attached to each visible tab trigger (not the shared list-bottom indicator), so it always sits directly under the active tab title.
 - One job per tab/section: 抢票任务, 日志, 代理设置, 推送设置, 检查更新, 常见问题.
 - Task list uses responsive cards; the empty state centers the add-task button (icon + label) with the line "还没有任务，请添加" below it. When non-empty, the add-task button sits at the end of the list.
 - Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
@@ -72,3 +73,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Browser tab favicon and Apple touch icon now use the same icon asset as the macOS Dock icon |
 | 2026-12-15 | Header theme toggle reduced to a single icon-only button that switches theme on click |
 | 2026-12-15 | Task log dialog body uses a fixed `60vh` height instead of `max-h`, so it no longer grows or shrinks with log line count |
+| 2026-12-15 | Header tabs no longer wrap; overflowing tabs collapse into a "更多" secondary dropdown menu inside `UHeader` layout |
