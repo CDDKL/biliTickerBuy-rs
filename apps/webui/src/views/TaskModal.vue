@@ -96,6 +96,7 @@ const projectInput = ref(
 );
 const date = ref(props.task?.date ?? restoredDraft?.date ?? "");
 const ctx = ref<PurchaseContext | null>(restoredCtx);
+const ctxAccountUid = ref<string | null>(restoredCtx ? (restoredDraft?.accountUid ?? null) : null);
 const ticketIndex = ref<number | undefined>(props.task ? props.task.ticket_index : restoredTicket);
 const buyerIdx = ref<string[]>(
   props.task ? (props.task.buyer_indices ?? []).map(String) : restoredBuyerIdx,
@@ -280,6 +281,7 @@ const canSubmit = computed(
     !loading.value &&
     !!accountUid.value &&
     !!ctx.value &&
+    ctxAccountUid.value === accountUid.value &&
     ticketIndex.value != null &&
     buyerIdx.value.length > 0 &&
     !!ctx.value.addresses.length &&
@@ -311,10 +313,74 @@ function clearContext() {
   queryToken++;
   loading.value = false;
   ctx.value = null;
+  ctxAccountUid.value = null;
   ticketIndex.value = undefined;
   buyerIdx.value = [];
   addressIndex.value = 0;
   date.value = "";
+}
+
+/** Captures current project-dependent selections before a context refresh. */
+function selectionSnapshot() {
+  return {
+    ticket: ticketIndex.value,
+    buyers: [...buyerIdx.value],
+    address: addressIndex.value,
+    ctx: ctx.value,
+  };
+}
+
+/** Restores selections onto a refreshed context, matching ticket/buyer/address by identity when possible. */
+function restoreSelection(
+  result: PurchaseContext,
+  previous: NonNullable<ReturnType<typeof selectionSnapshot>>,
+) {
+  const prevCtx = previous.ctx;
+  if (!prevCtx) {
+    ticketIndex.value =
+      previous.ticket != null && previous.ticket < result.ticket_options.length
+        ? previous.ticket
+        : result.ticket_options.length
+          ? 0
+          : undefined;
+    buyerIdx.value = previous.buyers.filter((i) => Number(i) < result.buyers.length);
+    addressIndex.value = Math.min(previous.address, Math.max(result.addresses.length - 1, 0));
+    return;
+  }
+
+  const prevTicket = previous.ticket != null ? prevCtx.ticket_options[previous.ticket] : undefined;
+  const matchedTicket = prevTicket
+    ? result.ticket_options.findIndex(
+        (t) => t.id === prevTicket.id || t.display === prevTicket.display,
+      )
+    : -1;
+  ticketIndex.value =
+    matchedTicket >= 0
+      ? matchedTicket
+      : result.ticket_options.length
+        ? Math.min(previous.ticket ?? 0, result.ticket_options.length - 1)
+        : undefined;
+
+  const selectedBuyerNames = previous.buyers
+    .map((i) => prevCtx.buyers[Number(i)]?.name)
+    .filter((name): name is string => typeof name === "string");
+  buyerIdx.value = selectedBuyerNames
+    .map((name) => result.buyers.findIndex((b) => b.name === name))
+    .filter((i) => i >= 0)
+    .map(String);
+
+  const prevAddress = prevCtx.addresses[previous.address];
+  const matchedAddress = prevAddress
+    ? result.addresses.findIndex((a) => formatAddress(a) === formatAddress(prevAddress))
+    : -1;
+  addressIndex.value =
+    matchedAddress >= 0
+      ? matchedAddress
+      : Math.min(previous.address, Math.max(result.addresses.length - 1, 0));
+
+  if (date.value && result.sales_dates.length && !result.sales_dates.includes(date.value)) {
+    date.value = "";
+  }
 }
 
 /** Queries the selected account's project context; optionally preserves current selection. */
@@ -335,28 +401,16 @@ const query = (keepSelection = false) =>
         accountUid.value,
       );
       if (token !== queryToken) return;
-      const previous = keepSelection
-        ? {
-            ticket: ticketIndex.value,
-            buyers: [...buyerIdx.value],
-            address: addressIndex.value,
-          }
-        : null;
+      const previous = keepSelection ? selectionSnapshot() : null;
       ctx.value = result;
+      ctxAccountUid.value = accountUid.value;
       lastAutoQueryKey = `${accountUid.value}|${projectInput.value.trim()}`;
       projectHistory.add({
         project_id: result.project_id,
         project_name: result.project_name,
       });
       if (previous) {
-        ticketIndex.value =
-          previous.ticket != null && previous.ticket < result.ticket_options.length
-            ? previous.ticket
-            : result.ticket_options.length
-              ? 0
-              : undefined;
-        buyerIdx.value = previous.buyers.filter((i) => Number(i) < result.buyers.length);
-        addressIndex.value = Math.min(previous.address, Math.max(result.addresses.length - 1, 0));
+        restoreSelection(result, previous);
       } else {
         ticketIndex.value = result.ticket_options.length ? 0 : undefined;
         buyerIdx.value = [];
@@ -366,7 +420,10 @@ const query = (keepSelection = false) =>
       }
     } catch (e) {
       if (token !== queryToken) return;
-      ctx.value = null;
+      if (!keepSelection) {
+        ctx.value = null;
+        ctxAccountUid.value = null;
+      }
       throw e;
     } finally {
       if (token === queryToken) loading.value = false;
@@ -392,21 +449,11 @@ function scheduleAutoQuery() {
   autoQueryTimer = setTimeout(() => {
     autoQueryTimer = undefined;
     lastAutoQueryKey = `${accountUid.value}|${projectInput.value.trim()}`;
-    void query();
+    void query(true);
   }, AUTO_QUERY_DELAY_MS);
 }
 
 watch([projectInput, accountUid], scheduleAutoQuery);
-
-/** Clears project-dependent selection when the chosen account changes. */
-function onAccountChange() {
-  if (autoQueryTimer) {
-    clearTimeout(autoQueryTimer);
-    autoQueryTimer = undefined;
-  }
-  clearContext();
-  lastAutoQueryKey = "";
-}
 
 /** Closes the modal when the underlying dialog requests it (escape or overlay click). */
 function onOpenChange(open: boolean) {
@@ -528,7 +575,6 @@ onBeforeUnmount(() => {
                 icon="i-lucide-user-round"
                 class="w-full"
                 data-testid="task-account-select"
-                @change="onAccountChange"
               />
             </UFormField>
             <UFormField label="活动链接或 ID">

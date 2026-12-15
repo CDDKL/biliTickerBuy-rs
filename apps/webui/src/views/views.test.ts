@@ -497,6 +497,63 @@ describe("TasksTab", () => {
     }
   });
 
+  it("keeps modal content when switching the ticket account", async () => {
+    vi.useFakeTimers();
+    try {
+      seedTasksMocks([]);
+      const beta = { ...accounts[0], uid: "10002", name: "beta" };
+      mocks.authState.mockResolvedValue({ ...authState, accounts: [accounts[0], beta] });
+      mocks.project.mockImplementation(async (_input: string, _date?: string, uid?: string) =>
+        uid === "10002" ? { ...ctx, username: "beta" } : ctx,
+      );
+      const w = mountView(TasksTab);
+      await flushPromises();
+      await w.get('[data-testid="add-task"]').trigger("click");
+      await w.get('[data-testid="project-input"]').setValue("77");
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+      expect(w.get('[data-testid="task-dialog"]').text()).toContain("BW 2026");
+      await w.get('[role="checkbox"]').trigger("click");
+      await w.get('[data-testid="buyer-name"]').setValue("张三");
+      await w.get('[data-testid="buyer-tel"]').setValue("13800000000");
+      await w.get('[data-testid="time-start"]').setValue("2026-10-01 12:00:00");
+      await w.get('[data-testid="interval-ms"]').setValue(250);
+      await w.get('[data-testid="retry-limit"]').setValue(9);
+      await w.get('[data-testid="max-rounds"]').setValue(3);
+
+      await w.get('[data-testid="task-account-select"]').trigger("click");
+      await flushPromises();
+      const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (el) => el.textContent?.includes("beta"),
+      );
+      expect(option).toBeDefined();
+      option!.dispatchEvent(new Event("pointerup", { bubbles: true }));
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+      expect(mocks.project).toHaveBeenLastCalledWith("77", undefined, "10002");
+
+      const dialog = w.get('[data-testid="task-dialog"]');
+      expect(dialog.text()).toContain("BW 2026");
+      expect(w.get('[data-testid="ticket-select"]').text()).toContain("Day1 - VIP");
+      expect(w.get('[role="checkbox"]').attributes("aria-checked")).toBe("true");
+      expect((w.get('[data-testid="project-input"]').element as HTMLInputElement).value).toBe("77");
+      expect((w.get('[data-testid="buyer-name"]').element as HTMLInputElement).value).toBe("张三");
+      expect((w.get('[data-testid="buyer-tel"]').element as HTMLInputElement).value).toBe(
+        "13800000000",
+      );
+      expect((w.get('[data-testid="time-start"]').element as HTMLInputElement).value).toBe(
+        "2026-10-01 12:00:00",
+      );
+      expect((w.get('[data-testid="interval-ms"]').element as HTMLInputElement).value).toBe("250");
+      expect((w.get('[data-testid="retry-limit"]').element as HTMLInputElement).value).toBe("9");
+      expect((w.get('[data-testid="max-rounds"]').element as HTMLInputElement).value).toBe("3");
+      expect(w.get('[data-testid="task-submit"]').attributes("disabled")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("caches the add-task form draft across closes and resets on clear", async () => {
     seedTasksMocks([]);
     mocks.project.mockResolvedValue(ctx);
