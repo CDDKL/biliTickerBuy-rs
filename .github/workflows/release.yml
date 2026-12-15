@@ -60,7 +60,7 @@ jobs:
             archive: tar.gz
             asset_glob: dist/*.tar.gz
           - platform: macos-aarch64
-            runner: macos-14
+            runner: macos-15
             archive: tar.gz
             asset_glob: dist/*.tar.gz
           - platform: macos-x86_64
