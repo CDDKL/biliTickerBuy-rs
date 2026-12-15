@@ -1,5 +1,6 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Component } from "vue";
 
 const mocks = vi.hoisted(() => ({
   authState: vi.fn(),
@@ -116,6 +117,15 @@ function seedTasksMocks(tasks: object[] = []) {
   mocks.logs.mockResolvedValue([]);
 }
 
+const mountedWrappers: VueWrapper[] = [];
+
+/** Mounts a view and records the wrapper for teardown before clearing the DOM. */
+function mountView(component: Component): VueWrapper {
+  const wrapper = mount(component) as VueWrapper;
+  mountedWrappers.push(wrapper);
+  return wrapper;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -123,6 +133,9 @@ beforeEach(() => {
   resetProjectHistory();
 });
 afterEach(() => {
+  for (const wrapper of mountedWrappers.splice(0)) {
+    wrapper.unmount();
+  }
   document.body.innerHTML = "";
 });
 
@@ -140,10 +153,10 @@ function openMenuText(): string {
 
 describe("ProblemsTab", () => {
   it("lists tips and resource links", () => {
-    const w = mount(ProblemsTab);
+    const w = mountView(ProblemsTab);
     expect(w.findAll("li")).toHaveLength(4);
     expect(w.findAll("a").map((a) => a.attributes("href"))).toContain(
-      "https://github.com/mikumifa/biliTickerBuy/issues",
+      "https://github.com/CDDKL/biliTickerBuy-rs/issues",
     );
   });
 });
@@ -152,7 +165,7 @@ describe("SettingsTab", () => {
   it("loads, edits and saves settings", async () => {
     mocks.settings.mockResolvedValue({ barkToken: "", notifyRetries: 3 });
     mocks.saveSettings.mockImplementation(async (s: object) => s);
-    const w = mount(SettingsTab);
+    const w = mountView(SettingsTab);
     await flushPromises();
     await w.get('[data-testid="setting-barkToken"]').setValue("BT");
     await w.get('[data-testid="save-settings"]').trigger("click");
@@ -164,7 +177,7 @@ describe("SettingsTab", () => {
   });
   it("shows server errors", async () => {
     mocks.settings.mockRejectedValue(new Error("boom"));
-    const w = mount(SettingsTab);
+    const w = mountView(SettingsTab);
     await flushPromises();
     expect(w.get('[role="alert"]').text()).toBe("boom");
   });
@@ -191,7 +204,7 @@ describe("ProxyTab", () => {
       masked_api_url: "http://example/api?key=***",
       message: "✅ 已获取 1 个代理",
     });
-    const w = mount(ProxyTab);
+    const w = mountView(ProxyTab);
     await flushPromises();
     expect(mocks.settings).toHaveBeenCalled();
     expect(
@@ -229,7 +242,7 @@ describe("TasksTab", () => {
     ]);
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     mocks.taskConfig.mockResolvedValue({ buyer: "张三", cookies: [] });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     expect(w.get('[data-testid="task-card"]').text()).toContain("BW 2026");
     expect(w.get('[data-testid="task-card"]').text()).toContain("Day1 - VIP");
@@ -276,7 +289,7 @@ describe("TasksTab", () => {
     seedTasksMocks([]);
     mocks.project.mockResolvedValue(ctx);
     mocks.createTask.mockResolvedValue({ task_ids: [2], task: { ...baseTask, id: 2 } });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-task"]').trigger("click");
     expect(w.find('[data-testid="task-dialog"]').exists()).toBe(true);
@@ -330,7 +343,7 @@ describe("TasksTab", () => {
     seedTasksMocks([idleTask]);
     mocks.project.mockResolvedValue(ctx);
     mocks.updateTask.mockResolvedValue({ ...idleTask, buyer: "李四" });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="task-menu"]').trigger("click");
     clickMenuItem("edit-task");
@@ -371,7 +384,7 @@ describe("TasksTab", () => {
     telHistory.add("13911112222");
     addressHistory.add("李四 2 北京y路");
 
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-task"]').trigger("click");
     const projectInput = w.get('[data-testid="project-input"]');
@@ -418,7 +431,7 @@ describe("TasksTab", () => {
     seedTasksMocks([]);
     mocks.project.mockResolvedValue(ctx);
     const projects = useProjectHistory();
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-task"]').trigger("click");
     await w.get('[data-testid="project-input"]').setValue("77");
@@ -454,7 +467,7 @@ describe("TasksTab", () => {
   it("caches the add-task form draft across closes and resets on clear", async () => {
     seedTasksMocks([]);
     mocks.project.mockResolvedValue(ctx);
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-task"]').trigger("click");
     expect(w.find('[data-testid="task-clear"]').exists()).toBe(true);
@@ -510,7 +523,7 @@ describe("TasksTab", () => {
     seedTasksMocks([]);
     mocks.project.mockResolvedValue(ctx);
     mocks.createTask.mockResolvedValue({ task_ids: [2], task: { ...baseTask, id: 2 } });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-task"]').trigger("click");
     await w.get('[data-testid="project-input"]').setValue("77");
@@ -541,7 +554,7 @@ describe("TasksTab", () => {
       })
       .mockResolvedValueOnce(authState);
     mocks.removeAccount.mockResolvedValue({ removed: 1 });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     const header = w.find('[data-slot="header"]');
     expect(header.exists()).toBe(false);
@@ -587,7 +600,7 @@ describe("TasksTab", () => {
       ...ctx,
       sales_dates: ["", "2026-06-01", "2026-06-02"],
     });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-task"]').trigger("click");
     await w.get('[data-testid="project-input"]').setValue("77");
@@ -605,7 +618,7 @@ describe("TasksTab", () => {
     const history = useHistory("contact-phone");
     history.add("13900000000");
     history.add("13800000000");
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     const input = w.get('[data-testid="contact-phone"]');
     expect((input.element as HTMLInputElement).value).toBe("13800000000");
@@ -652,7 +665,7 @@ describe("TasksTab", () => {
   it("turns the save-phone button into a success state, masks the saved number and shows no top notice", async () => {
     seedTasksMocks([]);
     mocks.setPhone.mockResolvedValue({ phone: "13912345678" });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     const input = w.get('[data-testid="contact-phone"]');
     const button = () => w.get('[data-testid="save-phone"]');
@@ -686,7 +699,7 @@ describe("TasksTab", () => {
     try {
       seedTasksMocks([]);
       mocks.setPhone.mockResolvedValue({ phone: "13912345678" });
-      const w = mount(TasksTab);
+      const w = mountView(TasksTab);
       await flushPromises();
       const input = w.get('[data-testid="contact-phone"]');
       await input.setValue("13912345678");
@@ -713,7 +726,7 @@ describe("TasksTab", () => {
     mocks.tasks.mockResolvedValue([]);
     mocks.time.mockResolvedValue({ timeoffset: 0, source: "local" });
     mocks.logs.mockResolvedValue([]);
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     const input = w.get('[data-testid="contact-phone"]');
     expect((input.element as HTMLInputElement).value).toBe("138******78");
@@ -746,7 +759,7 @@ describe("TasksTab", () => {
       let current = loggedOut;
       mocks.authState.mockImplementation(async () => current);
       mocks.qrStart.mockReturnValue(new Promise(() => {}));
-      const w = mount(TasksTab);
+      const w = mountView(TasksTab);
       await flushPromises();
       await w.get('[data-testid="add-account"]').trigger("click");
       await flushPromises();
@@ -800,7 +813,7 @@ describe("TasksTab", () => {
       current = loggedIn;
       return { status: "confirmed", uid: "10002", name: "beta" };
     });
-    const w = mount(TasksTab);
+    const w = mountView(TasksTab);
     await flushPromises();
     await w.get('[data-testid="add-account"]').trigger("click");
     await flushPromises();
@@ -828,7 +841,7 @@ describe("TasksTab", () => {
 describe("UpdateTab", () => {
   it("shows up-to-date and new release states", async () => {
     mocks.update.mockResolvedValueOnce({ current: "0.1.0", update: null });
-    const w = mount(UpdateTab);
+    const w = mountView(UpdateTab);
     await w.get('[data-testid="check-update"]').trigger("click");
     await flushPromises();
     expect(w.get('[data-testid="update-result"]').text()).toContain("已是最新版本");

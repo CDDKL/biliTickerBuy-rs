@@ -1,94 +1,143 @@
 <div align="center">
-  <a href="https://github.com/mikumifa/biliTickerBuy" target="_blank">
+  <a href="https://github.com/CDDKL/biliTickerBuy-rs" target="_blank">
     <img width="160" src="assets/icon.ico" alt="logo">
   </a>
-  <h2 id="koishi">biliTickerBuy</h1>
+  <h2>biliTickerBuy</h2>
 
 <p>
-  <!-- GitHub Downloads -->
-  <a href="https://github.com/mikumifa/biliTickerBuy/releases">
-    <img src="https://img.shields.io/github/downloads/mikumifa/biliTickerBuy/total" alt="GitHub all releases">
-  </a>
   <!-- GitHub Release Version -->
-  <a href="https://github.com/mikumifa/biliTickerBuy/releases">
-    <img src="https://img.shields.io/github/v/release/mikumifa/biliTickerBuy" alt="GitHub release (with filter)">
+  <a href="https://github.com/CDDKL/biliTickerBuy-rs/releases">
+    <img src="https://img.shields.io/github/v/release/CDDKL/biliTickerBuy-rs" alt="GitHub release">
+  </a>
+  <!-- GitHub Downloads -->
+  <a href="https://github.com/CDDKL/biliTickerBuy-rs/releases">
+    <img src="https://img.shields.io/github/downloads/CDDKL/biliTickerBuy-rs/total" alt="GitHub downloads">
   </a>
   <!-- GitHub Issues -->
-  <a href="https://github.com/mikumifa/biliTickerBuy/issues">
-    <img src="https://img.shields.io/github/issues/mikumifa/biliTickerBuy" alt="GitHub issues">
-  </a>
-  <!-- GitHub Stars -->
-  <a href="https://github.com/mikumifa/biliTickerBuy/stargazers">
-    <img src="https://img.shields.io/github/stars/mikumifa/biliTickerBuy" alt="GitHub Repo stars">
+  <a href="https://github.com/CDDKL/biliTickerBuy-rs/issues">
+    <img src="https://img.shields.io/github/issues/CDDKL/biliTickerBuy-rs" alt="GitHub issues">
   </a>
 </p>
-<a href="https://trendshift.io/repositories/11145" target="_blank"><img src="https://trendshift.io/api/badge/repositories/11145" alt="mikumifa%2FbiliTickerBuy | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 
-这是一个开源免费，简单易用的 B 站会员购辅助工具
+这是一个开源免费、简单易用的 B 站会员购辅助工具。当前版本使用 Rust 重写了购票核心，并通过自带的 Vue 3 Web UI 提供本地操作界面。
 
 </div>
 
-## 💻 快速安装
+## ✨ 项目简介
 
-请查看完整的 [安装指南](./docs/installation.md)。
+- **Rust 后端**：Cargo workspace（`crates/`）包含活动/票档查询、扫码登录与多账号管理、准备/下单循环、限速与退避、推送通知、代理池、校时、更新检查等模块。
+- **内置 Web UI**：`apps/webui` 使用 Vue 3 + TypeScript + Nuxt UI（vite-plus 驱动），由 `btb-server` 在本地托管并代理 `/api`。
+- **独立发布**：从 `v0.1.0` 开始由本仓库独立构建和发布 Windows、Linux、macOS 预编译包及 Docker 镜像。
+- **历史与上游**：本项目基于上游 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 重写，保留完整的提交历史和原作者贡献。仓库保留 `upstream` 远程用于发现并同步上游的新功能与修复（默认禁止向 `upstream` 推送）。
 
-## 👀 使用说明书
+## 🚀 快速开始
 
-前往飞书： https://n1x87b5cqay.feishu.cn/wiki/Eg4xwt3Dbiah02k1WqOcVk2YnMd
+前往 [GitHub Releases](https://github.com/CDDKL/biliTickerBuy-rs/releases) 下载对应平台的压缩包：
 
-## ❗ 项目问题
+| 平台 | 架构 | 下载包后缀 |
+| --- | --- | --- |
+| Windows | x86_64 | `windows-x86_64.zip` |
+| Linux | x86_64 | `linux-x86_64.tar.gz` |
+| Linux | aarch64 | `linux-aarch64.tar.gz` |
+| macOS | Apple Silicon | `macos-aarch64.tar.gz` |
+| macOS | Intel | `macos-x86_64.tar.gz` |
 
-程序使用问题： [点此链接前往 discussions](https://github.com/mikumifa/biliTickerBuy/discussions)
+解压后运行启动脚本或直接执行 `btb-server`：
 
-反馈程序 BUG 或者提新功能建议： [点此链接向项目提出反馈 BUG](https://github.com/mikumifa/biliTickerBuy/issues/new/choose)
+```bash
+# Linux / macOS
+./start.sh
+# 或
+./btb-server
 
-## Related Work
+# Windows
+start.bat
+# 或
+btb-server.exe
+```
 
-Skill版本：https://github.com/mikumifa/biliTickerSkill
+启动后打开 <http://127.0.0.1:7860> 使用 Web UI。压缩包内同时包含 `web/` 静态资源和 `btb` 命令行工具（`btb --version`、`btb errcode <code>...`）。
 
-分布式版本：https://github.com/mikumifa/biliTickerStorm
+常用环境变量：
 
-## 📩 免责声明
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BTB_BIND` | `127.0.0.1:7860` | HTTP 监听地址；设为 `0.0.0.0:7860` 可供其他设备访问 |
+| `BTB_DATA_DIR` | 当前工作目录 | 保存 `cookies.json`、`config.json`、`tasks.json`、`configs/` 等数据 |
+| `BTB_WEB_DIST` | 自动查找可执行文件旁的 `web/` | 指定 Web UI 静态资源目录 |
+| `BTB_NTP_SERVERS` | 内置 NTP 列表 | 逗号分隔的 NTP 服务器；`none` 禁用 NTP |
+
+完整安装方式（包括命令行安装脚本、Docker、macOS/Windows 提示）见 [安装指南](./docs/installation.md)。
+
+## 🛠️ 从源码构建
+
+前置要求：Node.js >= 22.18、pnpm（由 vite-plus / `vp` 管理）、Rust stable 工具链。
+
+```bash
+# 安装前端依赖并构建 Web UI
+vp install
+vp run webui#build
+
+# 构建 Rust 二进制
+cargo build --release --locked -p btb-server -p btb-cli
+
+# 启动（服务会自动查找 apps/webui/dist，也可显式设置 BTB_WEB_DIST）
+./target/release/btb-server
+```
+
+本地开发：
+
+```bash
+vp run webui#dev     # Vite 开发服务器，/api 代理到 127.0.0.1:7860
+cargo run -p btb-server
+```
+
+测试与检查：
+
+```bash
+cargo test --workspace
+vp check
+vp run -r test
+vp run webui#e2e     # 使用本机稳定版 Google Chrome，对 mock 服务运行浏览器端到端测试
+```
+
+## 📚 文档
+
+- [架构说明](./docs/architecture.md)：模块划分、数据流、打包与发布流程
+- [安装指南](./docs/installation.md)
+- [Docker 部署](./docs/docker-deployment.md)
+- [代理 API 兼容说明](./docs/proxy-api-compatibility.md)
+- [自建代理指南](./docs/proxy-self-hosting.md)
+- [Rust 重写进度与测试映射](./docs/rust-rewrite.md)
+
+## 🔄 同步上游
+
+`upstream` 远程已配置为只读抓取（推送地址为 `no_push`），用于查看和合入上游变化：
+
+```bash
+git fetch upstream --tags --prune
+
+# 查看上游已有但当前分支还没有的提交
+git log --oneline --decorate main..upstream/main
+
+# 将上游新功能/修复合入当前 main（保留完整作者信息与提交历史）
+git merge upstream/main
+```
+
+> 也可以按需用 `git cherry-pick <commit>` 只挑选单个修复。
+
+## ❗ 免责声明
+
 本项目遵循 PolyForm Noncommercial License 1.0.0 许可协议，仅供个人学习与研究使用。未经作者书面授权，不得用于任何商业用途、商业服务、代抢服务或其他营利行为。严禁将本项目用于违法行为或违反相关平台规则的用途。由此产生的一切后果均由使用者自行承担，与作者无关。
 若您 fork 或使用本项目，请务必遵守相关法律法规与目标平台规则。
+
+本项目基于 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 重写，原始版权与许可声明保留在 [LICENSE](./LICENSE) 中。
+
 ## 🛡️ 平台尊重声明
+
 本项目在设计时严格遵循「非侵入式」原则，避免对目标服务器（如 Bilibili）造成任何干扰。
-如本项目中存在侵犯 Bilibili 公司合法权益的内容，请通过邮箱 [1055069518@qq.com](mailto:1055069518@qq.com) 与我联系，我将第一时间下架相关内容并删除本仓库。对此造成的不便，我深表歉意，感谢您的理解与包容。
+如本项目中存在侵犯 Bilibili 公司合法权益的内容，请通过 issue 与本仓库维护者联系，我们将第一时间下架相关内容。感谢您的理解与包容。
 
 ## 🤩 项目贡献者
 
-<a href="https://github.com/mikumifa/biliTickerBuy/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=mikumifa/biliTickerBuy&preview=true&max=&columns=" />
-</a>
-<br /><br />
-
-## ⭐️ Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=mikumifa/biliTickerBuy&type=Date)](https://www.star-history.com/#mikumifa/biliTickerBuy&Date)
-## Rust 重写 (WIP)
-
-仓库正在迁移为 Rust monorepo（Cargo workspace），Python 版本保持原位可用。
-
-```
-Cargo.toml            # workspace
-crates/
-  bili-core/          # 错误码、公共类型
-  bili-http/          # HTTP 客户端（base URL 可配置）
-  bili-time/          # NTP / 会员购时间同步
-  bili-auth/          # 扫码登录、cookies.json、多账号
-  bili-purchase/      # 预热、倒计时、prepare/createV2、限速与退避
-  bili-notify/        # 推送通知
-  bili-update/        # 版本更新检查
-  bili-project/       # 活动/票档查询与配置生成
-  btb-server/         # Web UI 本地 API（axum, 127.0.0.1, SSE 日志）
-  bili-config/        # 抢票配置
-  bili-proxy/         # 代理池
-  bili-testkit/       # 测试用 wiremock 适配器（仅 127.0.0.1）
-  btb-cli/            # 命令行入口 (bin: btb)
-apps/webui/           # Vue 3 + TS Web UI（pnpm + vite-plus）
-scripts/              # uv 运行的小工具脚本
-```
-
-Web UI：`vp install && vp run webui#build`，然后 `BTB_WEB_DIST=apps/webui/dist cargo run -p btb-server`，打开 http://127.0.0.1:7860 。
-
-构建与测试：`cargo build && cargo test`。架构见 [docs/architecture.md](docs/architecture.md)，进度与测试映射见 [docs/rust-rewrite.md](docs/rust-rewrite.md)。
+完整贡献历史见仓库提交记录与上游项目 [mikumifa/biliTickerBuy contributors](https://github.com/mikumifa/biliTickerBuy/graphs/contributors)。

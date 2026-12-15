@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webui:
+    name: Build Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.11.2
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Web UI
+        run: pnpm exec vp run webui#build
+
+      - name: Upload Web UI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-dist
+          path: apps/webui/dist/
+          if-no-files-found: error
+
+  build:
+    name: Package ${{ matrix.platform }}
+    needs: webui
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+            archive: tar.gz
+            asset_glob: dist/*.tar.gz
+          - platform: linux-aarch64
+            runner: ubuntu-22.04-arm
+            archive: tar.gz
+            asset_glob: dist/*.tar.gz
+          - platform: macos-aarch64
+            runner: macos-14
+            archive: tar.gz
+            asset_glob: dist/*.tar.gz
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            archive: tar.gz
+            asset_glob: dist/*.tar.gz
+          - platform: windows-x86_64
+            runner: windows-latest
+            archive: zip
+            asset_glob: dist/*.zip
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Download Web UI bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: webui-dist
+          path: apps/webui/dist
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build release binaries
+        run: cargo build --release --locked -p btb-server -p btb-cli
+
+      - name: Stage package
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="biliTickerBuy-${GITHUB_REF_NAME}-${{ matrix.platform }}"
+          STAGE="dist/${PKG}"
+          mkdir -p "${STAGE}/web"
+          cp -R apps/webui/dist/. "${STAGE}/web/"
+          if [ ! -f "${STAGE}/web/index.html" ]; then
+            echo "Web UI build is missing index.html" >&2
+            exit 1
+          fi
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp target/release/btb-server.exe "${STAGE}/"
+            cp target/release/btb.exe "${STAGE}/"
+            cp assets/launcher/start.bat "${STAGE}/"
+          else
+            cp target/release/btb-server "${STAGE}/"
+            cp target/release/btb "${STAGE}/"
+            cp assets/launcher/start.sh "${STAGE}/"
+            chmod +x "${STAGE}/btb-server" "${STAGE}/btb" "${STAGE}/start.sh"
+          fi
+          cp README.md LICENSE "${STAGE}/"
+          echo "PKG=${PKG}" >> "${GITHUB_ENV}"
+
+      - name: Create archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            pwsh -NoProfile -Command "Compress-Archive -LiteralPath '${PKG}' -DestinationPath '${PKG}.zip' -Force"
+          else
+            tar -czf "${PKG}.tar.gz" "${PKG}"
+          fi
+          ls -lh
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: ${{ matrix.asset_glob }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          pattern: package-*
+          merge-multiple: true
+
+      - name: Publish release assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd release
+          ls -la
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --clobber *
+          else
+            gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+              --title "${GITHUB_REF_NAME}" --generate-notes *
+          fi

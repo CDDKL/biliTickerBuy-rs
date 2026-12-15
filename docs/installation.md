@@ -1,50 +1,96 @@
 # 安装指南
 
+本文档适用于 Rust 重写版本的 `biliTickerBuy`（由本仓库独立发布）。当前版本为 `v0.1.0`。
+
 ## 系统要求
 
-| 平台    | 支持情况 | 说明                                        |
-| ------- | -------- | ------------------------------------------- |
-| Windows | 支持     | 推荐 Windows 10 或更高版本                  |
-| Linux   | 支持     | 预构建版本要求 Ubuntu 22.04 或更高版本      |
-| macOS   | 支持     | 支持 Intel 和 Apple Silicon                 |
-| Docker  | 支持     | 适用于其他 Linux 发行版或无预构建版本的平台 |
-| Python  | 支持     | 推荐 Python 3.11                            |
+| 平台 | 支持情况 | 说明 |
+| --- | --- | --- |
+| Windows | 支持 | Windows 10 或更高版本，x86_64 |
+| Linux | 支持 | x86_64 / aarch64，预构建版本要求 glibc 2.35（Ubuntu 22.04 或更高版本） |
+| macOS | 支持 | Apple Silicon 与 Intel |
+| Docker | 支持 | Linux amd64 镜像 |
+| 源码构建 | 支持 | Rust stable + Node.js >= 22.18 + pnpm / `vp` |
 
----
+## 发布包说明
+
+每个平台的压缩包都包含以下内容：
+
+```text
+biliTickerBuy-<version>-<platform>/
+├── btb-server        # Web 服务与本地 API（Windows 为 btb-server.exe）
+├── btb               # 命令行工具（Windows 为 btb.exe）
+├── web/              # 构建好的 Web UI 静态资源
+├── start.sh          # Linux / macOS 启动脚本
+├── start.bat         # Windows 启动脚本
+├── README.md
+└── LICENSE
+```
+
+`btb-server` 默认监听 `127.0.0.1:7860`，并会自动查找可执行文件同级的 `web/` 目录提供前端页面。数据文件（`cookies.json`、`config.json`、`tasks.json`、`configs/`）默认写入启动时的当前工作目录。
 
 ## 方法一：下载预构建版本
 
-前往 [GitHub Releases](https://github.com/mikumifa/biliTickerBuy/releases)，下载与当前系统及处理器架构对应的安装包。
+前往 [GitHub Releases](https://github.com/CDDKL/biliTickerBuy-rs/releases)，下载与当前系统及处理器架构对应的压缩包：
 
-常见平台对应关系如下：
+| 系统 | 处理器架构 | 安装包标识 | 文件后缀 |
+| --- | --- | --- | --- |
+| Windows | x86_64 / AMD64 | `windows-x86_64` | `.zip` |
+| Linux | x86_64 / AMD64 | `linux-x86_64` | `.tar.gz` |
+| Linux | ARM64 / AArch64 | `linux-aarch64` | `.tar.gz` |
+| macOS | Apple Silicon | `macos-aarch64` | `.tar.gz` |
+| macOS | Intel | `macos-x86_64` | `.tar.gz` |
 
-| 系统    | 处理器架构      | 安装包标识      |
-| ------- | --------------- | --------------- |
-| Windows | x86_64 / AMD64  | `windows_amd64` |
-| Linux   | x86_64 / AMD64  | `linux_amd64`   |
-| Linux   | ARM64 / AArch64 | `linux_arm64`   |
-| macOS   | Apple Silicon   | `macos_arm64`   |
-| macOS   | Intel           | `macos_intel`   |
+例如在 Linux x86_64 上下载 `biliTickerBuy-v0.1.0-linux-x86_64.tar.gz`：
 
-下载完成后，解压安装包并运行其中的程序：
+```bash
+tar -xzf biliTickerBuy-v0.1.0-linux-x86_64.tar.gz
+cd biliTickerBuy-v0.1.0-linux-x86_64
+./start.sh
+```
 
-- Windows：`biliTickerBuy.exe`
-- Linux / macOS：`biliTickerBuy`
+Windows 解压 `biliTickerBuy-v0.1.0-windows-x86_64.zip` 后双击 `start.bat`，或在 PowerShell 中运行：
 
-如果安装包中包含更新脚本，也可以使用其中的脚本更新程序。
+```powershell
+.\btb-server.exe
+```
 
----
+启动后访问：
+
+```text
+http://127.0.0.1:7860
+```
+
+> 如果希望通过其他设备访问，请设置监听地址：
+>
+> ```bash
+> BTB_BIND=0.0.0.0:7860 ./start.sh
+> ```
+>
+> 并确保宿主机防火墙放行 `7860` 端口。
+
+### macOS 提示
+
+首次运行如果被 Gatekeeper 拦截，可移除下载隔离属性：
+
+```bash
+xattr -dr com.apple.quarantine biliTickerBuy-v0.1.0-macos-aarch64
+```
+
+### Windows 提示
+
+如果 Windows Defender 或 SmartScreen 弹出提示，请先确认压缩包来自本项目的官方 GitHub 仓库：
+
+[GitHub Releases](https://github.com/CDDKL/biliTickerBuy-rs/releases)
+
+确认来源可信后选择继续运行即可。
 
 ## 方法二：Linux / macOS 命令行安装
 
-> Linux 预构建版本要求 Ubuntu 22.04 或更高版本。其他 Linux 发行版建议使用 Docker 或 PyPI 安装。
-
-安装脚本会自动识别当前系统和处理器架构、下载最新版本，并创建 `btb` 启动命令。
-
-执行以下命令：
+安装脚本会自动识别当前系统和处理器架构、下载最新版本的压缩包，并创建 `btb` 启动命令。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/CDDKL/biliTickerBuy-rs/main/install.sh | sh
 ```
 
 安装完成后运行：
@@ -53,220 +99,105 @@ curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install
 btb
 ```
 
-如果是在服务器上运行，为了让其他设备能够访问 Web 界面，`server_name` 应配置为服务器对外访问的 IP，例如：
+然后访问 <http://127.0.0.1:7860>。
+
+安装脚本支持以下环境变量：
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `GH_PROXY` | GitHub 下载加速前缀，设为空可禁用代理 |
+| `VERSION` | 指定要安装的版本标签，例如 `v0.1.0`，默认安装最新正式版 |
+| `INSTALL_DIR` | 程序安装目录，默认 `$HOME/.local/share/biliTickerBuy` |
+| `BIN_DIR` | `btb` 启动命令所在目录，默认 `$HOME/.local/bin` |
+
+示例：禁用代理直连 GitHub 安装指定版本：
 
 ```bash
-btb --server_name 服务器对外访问的IP
+curl -fsSL https://raw.githubusercontent.com/CDDKL/biliTickerBuy-rs/main/install.sh |
+  GH_PROXY="" VERSION="v0.1.0" sh
 ```
 
----
-
-## GitHub 下载代理
-
-Linux / macOS 安装脚本默认使用以下加速前缀下载 GitHub Release 文件：
-
-```text
-https://gh-proxy.org/
-```
-
-如果默认代理失效，可以前往 [ghproxy.link](https://ghproxy.link/) 查找其他可用前缀。
-
-安装脚本会在代理下载失败后尝试直连 GitHub。
-
----
-
-## 自定义 Linux / macOS 安装参数
-
-安装脚本支持通过环境变量自定义 GitHub 下载代理、程序安装目录和命令目录。
-
-| 环境变量      | 说明                                    |
-| ------------- | --------------------------------------- |
-| `GH_PROXY`    | GitHub 下载加速前缀，设置为空可禁用代理 |
-| `INSTALL_DIR` | 程序安装目录                            |
-| `BIN_DIR`     | `btb` 启动命令所在目录                  |
-
-通过管道执行安装脚本时，需要将环境变量传递给 `sh`。
-
-### 自定义代理
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh |
-  GH_PROXY="https://其他代理前缀" sh
-```
-
-### 禁用代理并直连 GitHub
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh |
-  GH_PROXY="" sh
-```
-
-### 自定义安装目录
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh |
-  INSTALL_DIR="$HOME/apps/biliTickerBuy" \
-  BIN_DIR="$HOME/.local/bin" \
-  sh
-```
-
-### 同时自定义代理和安装目录
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh |
-  GH_PROXY="https://其他代理前缀" \
-  INSTALL_DIR="$HOME/apps/biliTickerBuy" \
-  BIN_DIR="$HOME/.local/bin" \
-  sh
-```
-
----
+安装脚本默认使用 `https://gh-proxy.org` 作为下载加速前缀；如果失效可以设置 `GH_PROXY=""` 直连，或在 [ghproxy.link](https://ghproxy.link/) 查找其他可用前缀。
 
 ## 方法三：使用 Docker
 
-如果 GitHub Releases 中没有适用于当前系统的预构建版本，或者当前 Linux 发行版不满足预构建版本要求，可以使用 Docker 运行。
-
-具体步骤请参考：
-
-[Docker 部署指南](./docker-deployment.md)
-
-使用 Docker 前，请先确认已经安装：
-
-- Docker Engine 或 Docker Desktop
-- Docker Compose
-
-Docker 方式不会依赖宿主机中的 Python 环境，适合服务器部署或环境隔离。
-
----
-
-## 方法四：使用 PyPI 安装
-
-项目支持通过 PyPI 安装，推荐使用 Python 3.11。
-
-确认 Python 版本：
+Docker 镜像由 GitHub Container Registry 提供：
 
 ```bash
-python --version
+docker run -d \
+  --name bilitickerbuy \
+  -p 7860:7860 \
+  -v $(pwd)/data:/data \
+  ghcr.io/cddkl/bilitickerbuy-rs:latest
 ```
 
-安装 biliTickerBuy：
+启动后访问 `http://127.0.0.1:7860`。完整说明（含 `docker compose`、数据持久化、升级与常见问题）见 [Docker 部署指南](./docker-deployment.md)。
+
+## 方法四：从源码构建
+
+前置要求：
+
+- Rust stable 工具链
+- Node.js >= 22.18
+- pnpm（项目通过 `vp` / vite-plus 管理前端依赖与构建）
 
 ```bash
-python -m pip install --upgrade bilitickerbuy
+# 安装依赖并构建 Web UI
+vp install
+vp run webui#build
+
+# 构建 Rust 二进制
+cargo build --release --locked -p btb-server -p btb-cli
+
+# 运行（默认会自动查找 apps/webui/dist，也可以显式指定）
+./target/release/btb-server
+# 或
+BTB_WEB_DIST=apps/webui/dist ./target/release/btb-server
 ```
 
-安装完成后运行：
+## 常用环境变量
 
-```bash
-btb
-```
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BTB_BIND` | `127.0.0.1:7860` | HTTP 服务监听地址 |
+| `BTB_DATA_DIR` | 当前工作目录 | 数据目录（Cookies、配置、任务、`configs/`） |
+| `BTB_WEB_DIST` | 自动查找 `web/` 或 `apps/webui/dist` | Web UI 静态资源目录 |
+| `BTB_NTP_SERVERS` | 内置列表 | 逗号分隔的 NTP 服务器；设为 `none` 可禁用 NTP |
+| `BTB_RELEASES_URL` | 本仓库 GitHub Releases API | “检查更新”使用的 Releases 接口 |
+| `BTB_SHOW_BASE` / `BTB_PASSPORT_BASE` / `BTB_API_BASE` / `BTB_MALL_BASE` | 官方地址 | 覆盖 Bilibili 相关接口地址（主要用于测试或代理） |
+| `BTB_NOTIFY_BASE` | 官方地址 | 覆盖通知渠道请求基地址（主要用于测试） |
 
-如果系统中存在多个 Python 版本，也可以明确指定 Python 3：
+## 更新与卸载
 
-```bash
-python3 -m pip install --upgrade bilitickerbuy
-```
+### 手动更新
 
----
+前往 [GitHub Releases](https://github.com/CDDKL/biliTickerBuy-rs/releases) 下载新版本压缩包，停止旧进程后覆盖解压到新的目录即可。数据文件位于 `BTB_DATA_DIR`（默认当前工作目录）或 Docker 的 `/data`，不会随程序包更新而丢失。
 
-## 更新程序
+Web UI 的“检查更新”页面会读取本仓库的 Release 列表。
 
-### Windows 预构建版本
+### 卸载
 
-进入程序所在目录，运行安装包中的更新脚本：
-
-```bat
-update.bat
-```
-
-也可以前往 [GitHub Releases](https://github.com/mikumifa/biliTickerBuy/releases) 手动下载并替换为最新版本。
-
-### Linux / macOS 命令行安装版本
-
-再次运行安装脚本即可下载并安装最新版本：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh | sh
-```
-
-如果安装目录中包含更新脚本，也可以运行：
-
-```bash
-./update.sh
-```
-
-### PyPI 安装版本
-
-```bash
-python -m pip install --upgrade bilitickerbuy
-```
-
----
+- 手动安装：删除解压目录及数据目录。
+- `install.sh` 安装：删除 `INSTALL_DIR`、`BIN_DIR/btb`，并清理 shell 配置中的 PATH 标记块（`# >>> biliTickerBuy PATH >>>` 到 `# <<< biliTickerBuy PATH <<<`）。
+- Docker：`docker rm -f bilitickerbuy`，并删除挂载的数据目录。
 
 ## 常见问题
 
 ### 下载失败
 
-Linux / macOS 安装脚本会在代理下载失败后尝试直连 GitHub。
-
-如果仍然失败，可以：
+如果命令行安装脚本下载失败，可以：
 
 1. 检查当前网络是否能够访问 GitHub。
 2. 更换 `GH_PROXY` 加速前缀。
-3. 设置 `GH_PROXY=""` 禁用代理并尝试直连。
-4. 前往 [GitHub Releases](https://github.com/mikumifa/biliTickerBuy/releases) 手动下载安装包。
+3. 设置 `GH_PROXY=""` 禁用代理并重试。
+4. 手动前往 [GitHub Releases](https://github.com/CDDKL/biliTickerBuy-rs/releases) 下载。
 
-禁用代理：
+### 打不开 Web 页面
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/mikumifa/biliTickerBuy/main/install.sh |
-  GH_PROXY="" sh
-```
-
-### Linux 提示权限不足
-
-安装脚本默认安装到用户目录，不需要使用 `sudo`。
-
-如果手动下载了可执行文件，可以添加执行权限：
-
-```bash
-chmod +x biliTickerBuy
-```
-
-### Windows 阻止程序运行
-
-如果 Windows Defender 或 SmartScreen 弹出安全提示，请先确认程序来自本项目的官方 GitHub 仓库。
-
-项目官方下载地址：
-
-[GitHub Releases](https://github.com/mikumifa/biliTickerBuy/releases)
-
-确认文件来源可信后，再根据系统提示选择是否继续运行。
+1. 确认 `btb-server` 正在运行，终端应输出 `btb-server listening on http://127.0.0.1:7860`。
+2. 确认压缩包内的 `web/index.html` 存在；如果手动移动了二进制，需要保留同级的 `web/` 目录，或设置 `BTB_WEB_DIST`。
+3. 如果通过局域网访问，确认使用 `BTB_BIND=0.0.0.0:7860` 启动并放行防火墙端口。
 
 ### Linux / macOS 安装后找不到 `btb`
 
-安装脚本默认会将命令目录添加到用户的 `PATH`。
-
-更新后的 `PATH` 通常不会立即应用到已经打开的终端。请关闭并重新打开终端，然后执行：
-
-```bash
-btb
-```
-
-也可以根据安装完成时显示的提示，使用完整路径运行程序。
-
-### PyPI 安装后找不到命令
-
-这通常是 Python 的脚本目录没有加入 `PATH`。
-
-可以通过以下命令查看用户安装目录：
-
-```bash
-python -m site --user-base
-```
-
-也可以直接通过 Python 模块方式尝试启动：
-
-```bash
-python -m biliTickerBuy
-```
+安装脚本会将 `BIN_DIR` 加入 `PATH`。更新后的 `PATH` 通常不会立即作用于已打开的终端，请关闭并重新打开终端后重试，或使用安装完成时提示的完整路径。

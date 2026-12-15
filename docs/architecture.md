@@ -2,12 +2,17 @@
 
 ## Overview
 
-biliTickerBuy buys tickets on Bilibili 会员购 (show.bilibili.com). The repo is
-being rewritten from Python (Gradio UI, kept in place at the repo root as the
-reference/working version) to a Rust Cargo workspace under `crates/`, plus a
-Vue 3 web UI (`apps/webui`, pnpm workspace driven by vite-plus `vp`) served by a
-local Rust HTTP API (`btb-server`, axum, binds `127.0.0.1` by default) that
-replaces the Gradio tabs.
+biliTickerBuy buys tickets on Bilibili 会员购 (show.bilibili.com). Version 0.1.0
+is released from this repository as a Rust Cargo workspace under `crates/` plus
+a Vue 3 Web UI (`apps/webui`, pnpm workspace driven by vite-plus `vp`) served by
+a local Rust HTTP API (`btb-server`, axum, binds `127.0.0.1` by default). The
+legacy Python/Gradio implementation remains at the repo root as a behavior
+reference and is not part of the Rust release packages.
+
+The repository is an independent rewrite based on
+[mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy); full commit
+history and upstream authorship are preserved. The `upstream` remote is kept
+fetch-only (`no_push`) to review and merge upstream features/fixes.
 
 ```
 Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili-* crates ──▶ Bilibili
@@ -27,7 +32,7 @@ Browser (Vue 3 SPA) ──fetch /api/*──▶ btb-server (axum) ──▶ bili
 | `bili-notify` | Push channels (Bark, ServerChan, PushPlus, Ntfy, MeoW, Telegram) with sync retry and background resend |
 | `bili-update` | GitHub release selection (PEP 440 via `pep440_rs`) |
 | `bili-project` | Project/ticket/buyer/address lookup (`getV2`, `infoByDate`, link-goods guests, new mall `items_detail` normalization), ticket-config generation, buyer-identity preview |
-| `btb-server` | axum local API for the Web UI: auth/QR/cookies/accounts, account-scoped project lookup + config generation, persistent task records (`tasks.json`) with per-task account/ticket/buyer/start-time parameters, task runner (threads, shared limiter, balanced/queue/local_fanout proxy assignment), edit/start/stop/delete/export-config endpoints, SSE live logs, notify/proxy settings, proxy connectivity test + provider fetch, update check, time sync; serves `apps/webui/dist` |
+| `btb-server` | axum local API for the Web UI: auth/QR/cookies/accounts, account-scoped project lookup + config generation, persistent task records (`tasks.json`) with per-task account/ticket/buyer/start-time parameters, task runner (threads, shared limiter, balanced/queue/local_fanout proxy assignment), edit/start/stop/delete/export-config endpoints, SSE live logs, notify/proxy settings, proxy connectivity test + provider fetch, update check against `CDDKL/biliTickerBuy-rs` releases, time sync; serves `apps/webui/dist`, or the bundled `web/` directory next to the binary when `BTB_WEB_DIST` is unset |
 | `bili-config` | Ticket config JSON model (generation from selection pending) |
 | `bili-proxy` | Proxy list parsing/rotation, provider API detection/fetch/parsing, connectivity testing with exit IP, cooldown/backoff state, per-task proxy list builders |
 | `bili-testkit` | Dev-only blocking adapter over `wiremock` for loopback e2e tests; `btb-mock-bilibili` binary (scripted fake Bilibili) for browser e2e |
@@ -74,9 +79,34 @@ the explicit browser export action. Normal task/config responses never include c
 - `ureq` (blocking) keeps the buy loop simple and deterministic; H2 abstraction, recovery and local fan-out createV2 pool are implemented natively (`rustls` + `h2`), while JA3 fingerprinting is not ported.
 - `governor` for rate limiting, `rsntp` for NTP, `pep440_rs` for versions, `wiremock` for tests — official/well-maintained crates instead of bespoke code. Custom code: ctoken (Bilibili-specific), backoff policy (a few lines), wiremock blocking adapter (sequenced responses + request recording for sync tests).
 - Web: `axum` + `tower-http` (`ServeDir`) + `tokio-stream` for SSE (SSE over WebSocket: one-way log stream, auto-reconnect with `Last-Event-ID` built into `EventSource`). Blocking crates run in `spawn_blocking` / one thread per buy task.
-- Frontend: official Vue tooling (`@vitejs/plugin-vue`, `vue-tsc`, `@vue/tsconfig`, `@vue/test-utils`), `@vueuse/core` for theme/interval, `qrcode` for login/payment QR. Plain CSS variables instead of a UI kit (six forms; keeps the bundle ~47 kB gzip).
+- Frontend: official Vue tooling (`@vitejs/plugin-vue`, `vue-tsc`, `@vue/tsconfig`, `@vue/test-utils`), Nuxt UI v4 (`@nuxt/ui` components + Tailwind CSS v4), `@vueuse/core` for theme/interval, `qrcode` for login/payment QR. Dark theme is the default with light/auto switching.
 - Tests: Vitest via `vp test` (happy-dom), Playwright on stable Google Chrome (`channel: "chrome"`, no browser download) against the real `btb-server` + `btb-mock-bilibili`; a context route aborts any non-127.0.0.1 request.
 - No compatibility shims: invalid KV files are errors, no legacy-format migration.
+
+## Release, packaging and CI/CD
+
+- Version: Cargo workspace version and `btb-server /api/health` / `btb --version`
+  are `0.1.0`; the first independent release tag is `v0.1.0`.
+- Release artifacts (`v*.*.*` tags): `biliTickerBuy-<tag>-<platform>.tar.gz|zip`
+  for `linux-x86_64`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`,
+  `windows-x86_64`. Each package contains `btb-server`, `btb`, built `web/`
+  assets, `start.sh` / `start.bat`, `README.md` and `LICENSE`. Linux/macOS run
+  from source builds use the same layout; `btb-server` finds `web/` beside the
+  executable automatically.
+- `.github/workflows/ci.yml` runs `cargo test --workspace --locked`, Web UI
+  type/lint checks, unit tests and the production Vite build on pushes/PRs.
+- `.github/workflows/release.yml` builds the Web UI once, builds native Rust
+  binaries on each platform runner, stages/archives packages, writes
+  `SHA256SUMS.txt` and publishes them to the GitHub Release for the tag via
+  `gh release create`/`upload`.
+- `.github/workflows/container-image.yml` builds the multi-stage Rust + Web UI
+  `Dockerfile` for `linux/amd64` and pushes `ghcr.io/cddkl/bilitickerbuy-rs`.
+- `install.sh` downloads the matching release tarball from
+  `CDDKL/biliTickerBuy-rs`, installs it under `~/.local/share/biliTickerBuy`
+  and creates the `btb` launcher. `docs/installation.md` and
+  `docs/docker-deployment.md` describe binary, script and Docker usage.
+- Upstream sync: `git fetch upstream --tags --prune`, inspect changes with
+  `git log --oneline main..upstream/main`, then `git merge upstream/main`.
 
 ## Run / build / test
 
@@ -108,5 +138,8 @@ Point the client at another server (e.g. a local mock) with
 
 ## Deploy
 
-Local-only: `cargo build --release -p btb-server` + `vp run webui#build`, run the binary with
-`BTB_WEB_DIST` pointing at the dist folder. Not packaged yet; the Python app (`python main.py` / Docker) remains the shipping version.
+Release packages contain `btb-server`, `btb`, `web/` and launch scripts; `btb-server` resolves
+`BTB_WEB_DIST` first, then `web/` next to the executable, then `apps/webui/dist` in the working
+directory. `BTB_BIND` controls the listen address and `BTB_DATA_DIR` controls where runtime data is
+stored. Docker builds the same binaries + Web UI in a multi-stage `Dockerfile`
+(`BTB_BIND=0.0.0.0:7860`, `BTB_WEB_DIST=/app/web`, `BTB_DATA_DIR=/data`, volume `/data`).

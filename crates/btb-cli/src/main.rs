@@ -9,6 +9,9 @@ fn main() {
             }
         }
         Some("--version") => println!("btb {}", env!("CARGO_PKG_VERSION")),
-        _ => eprintln!("biliTickerBuy (Rust rewrite, WIP)\nusage: btb errcode <code>... | --version\nThe purchase flow is not ported yet; use the Python app (python main.py)."),
+        _ => eprintln!(
+            "biliTickerBuy {}\nusage: btb errcode <code>... | --version\nStart the Web UI with `btb-server` (default http://127.0.0.1:7860).",
+            env!("CARGO_PKG_VERSION")
+        ),
     }
 }

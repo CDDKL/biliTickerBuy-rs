@@ -105,12 +105,14 @@ const buyer = ref(
 );
 const tel = ref(props.task?.tel || (restoredDraft ? restoredDraft.tel : telHistory.latest.value));
 const timeStart = ref(props.task?.time_start ?? restoredDraft?.timeStart ?? "");
-const intervalMs = ref<number | string>(
-  props.task?.interval_ms ?? restoredDraft?.intervalMs ?? 300,
-);
-const retryLimit = ref<number | string>(props.task?.retry_limit ?? restoredDraft?.retryLimit ?? 20);
-const maxRounds = ref<number | string | undefined>(
-  props.task?.max_rounds ?? restoredDraft?.maxRounds ?? undefined,
+const intervalMs = ref(String(props.task?.interval_ms ?? restoredDraft?.intervalMs ?? 300));
+const retryLimit = ref(String(props.task?.retry_limit ?? restoredDraft?.retryLimit ?? 20));
+const maxRounds = ref(
+  props.task?.max_rounds != null
+    ? String(props.task.max_rounds)
+    : restoredDraft?.maxRounds != null
+      ? String(restoredDraft.maxRounds)
+      : undefined,
 );
 const prearm = ref(props.task?.prearm ?? restoredDraft?.prearm ?? true);
 const notify = ref(props.task?.notify ?? restoredDraft?.notify ?? true);
@@ -163,8 +165,8 @@ function resetAddDraft() {
   buyer.value = buyerHistory.latest.value;
   tel.value = telHistory.latest.value;
   timeStart.value = "";
-  intervalMs.value = 300;
-  retryLimit.value = 20;
+  intervalMs.value = "300";
+  retryLimit.value = "20";
   maxRounds.value = undefined;
   prearm.value = true;
   notify.value = true;

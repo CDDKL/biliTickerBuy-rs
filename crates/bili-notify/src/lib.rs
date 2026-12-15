@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub const BARK_ICON: &str =
-    "https://raw.githubusercontent.com/mikumifa/biliTickerBuy/refs/heads/main/assets/icon.ico";
+    "https://raw.githubusercontent.com/CDDKL/biliTickerBuy-rs/refs/heads/main/assets/icon.ico";
 pub const MALL_URL: &str = "https://mall.bilibili.com/neul/index.html?page=box_me&noTitleBar=1";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

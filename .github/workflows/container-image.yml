@@ -29,9 +29,6 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -39,17 +36,17 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/cddkl/bilitickerbuy-rs
           tags: |
             type=ref,event=branch
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=latest,enable=${{ github.event_name != 'pull_request' }}
           labels: |
             org.opencontainers.image.title=biliTickerBuy
-            org.opencontainers.image.description=开源的 B 站会员购辅助工具，提供命令行和 Gradio 界面
+            org.opencontainers.image.description=Rust rewrite of biliTickerBuy with bundled Vue 3 Web UI
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
 
       - name: Log in to GitHub Container Registry
@@ -65,7 +62,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

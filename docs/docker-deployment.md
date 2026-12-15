@@ -1,30 +1,29 @@
 # Docker 部署指南
 
-本文说明如何使用 GitHub Container Registry 中已经构建好的镜像部署 `biliTickerBuy`。
+本文说明如何使用 GitHub Container Registry 中的 `biliTickerBuy` Rust 版本镜像部署服务。
 
-当前镜像仓库地址：
+当前镜像地址：
 
-- GitHub Packages: `https://github.com/mikumifa/biliTickerBuy/pkgs/container/bilitickerbuy`
-- GHCR 镜像名：`ghcr.io/mikumifa/bilitickerbuy`
+- GitHub Packages：`https://github.com/CDDKL/biliTickerBuy-rs/pkgs/container/bilitickerbuy-rs`
+- GHCR 镜像名：`ghcr.io/cddkl/bilitickerbuy-rs`
+
+镜像内置 `btb-server`、`btb` 与构建好的 Web UI 静态资源，默认监听 `0.0.0.0:7860`，数据目录为 `/data`。
 
 ## 前置要求
 
-- 已安装 Docker Engine 或 Docker Desktop
-- 如果使用 `docker compose`，需要安装 Docker Compose
+- Docker Engine 或 Docker Desktop
+- 如使用 `docker compose`，需要安装 Docker Compose
 
 ## 方式一：使用 docker run
 
 ### 最小启动
 
-直接运行：
-
 ```bash
 docker run -d \
   --name bilitickerbuy \
   -p 7860:7860 \
-  -e BTB_SERVER_NAME=0.0.0.0 \
-  -e GRADIO_SERVER_PORT=7860 \
-  ghcr.io/mikumifa/bilitickerbuy:latest
+  -v $(pwd)/data:/data \
+  ghcr.io/cddkl/bilitickerbuy-rs:latest
 ```
 
 启动后访问：
@@ -35,39 +34,7 @@ http://服务器IP:7860
 
 ### 带持久化挂载启动
 
-长期使用建议挂载配置、Cookies、日志和运行目录：
-
-```bash
-docker run -d \
-  --name bilitickerbuy \
-  -p 7860:7860 \
-  -e BTB_SERVER_NAME=0.0.0.0 \
-  -e GRADIO_SERVER_PORT=7860 \
-  -e GRADIO_NUM_PORTS=100 \
-  -e BTB_CONFIG_PATH=/app/data/config.json \
-  -e BTB_COOKIES_PATH=/app/data/cookies.json \
-  -e BTB_LOG_DIR=/app/data/btb_logs \
-  -v $(pwd)/data:/app/data \
-  ghcr.io/mikumifa/bilitickerbuy:latest
-```
-
-Windows PowerShell 示例：
-
-```powershell
-docker run -d `
-  --name bilitickerbuy `
-  -p 7860:7860 `
-  -e BTB_SERVER_NAME=0.0.0.0 `
-  -e GRADIO_SERVER_PORT=7860 `
-  -e GRADIO_NUM_PORTS=100 `
-  -e BTB_CONFIG_PATH=/app/data/config.json `
-  -e BTB_COOKIES_PATH=/app/data/cookies.json `
-  -e BTB_LOG_DIR=/app/data/btb_logs `
-  -v ${PWD}/data:/app/data `
-  ghcr.io/mikumifa/bilitickerbuy:latest
-```
-
-查看日志：
+上面的 `/data` 挂载已经持久化了 `cookies.json`、`config.json`、`tasks.json` 和 `configs/`。查看日志：
 
 ```bash
 docker logs -f bilitickerbuy
@@ -81,34 +48,31 @@ docker rm -f bilitickerbuy
 
 ## 方式二：使用 docker compose
 
-如果你希望长期运行并持久化配置，建议使用 `docker compose`。
-
-示例 `compose.yaml`：
+仓库根目录的 `docker-compose.yml` 已按 Rust 版本配置：
 
 ```yaml
 services:
   bilitickerbuy:
-    image: ghcr.io/mikumifa/bilitickerbuy:latest
+    build: .
+    image: ghcr.io/cddkl/bilitickerbuy-rs:latest
     container_name: bilitickerbuy
-    restart: unless-stopped
     ports:
       - "7860:7860"
     environment:
-      BTB_SERVER_NAME: 0.0.0.0
-      GRADIO_SERVER_PORT: 7860
-      GRADIO_NUM_PORTS: 100
-      BTB_CONFIG_PATH: /app/data/config.json
-      BTB_COOKIES_PATH: /app/data/cookies.json
-      BTB_LOG_DIR: /app/data/btb_logs
+      - BTB_BIND=0.0.0.0:7860
+      - BTB_DATA_DIR=/data
     volumes:
-      - ./data:/app/data
+      - ./data:/data
+    restart: unless-stopped
 ```
 
-启动：
+本地构建并启动：
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
+
+使用已发布镜像（不本地构建）时，可以先 `docker compose pull` 再启动，或直接使用 `docker run` 方式一。
 
 查看日志：
 
@@ -124,50 +88,33 @@ docker compose down
 
 ## 常用环境变量
 
-可按需在 `docker run` 或 `docker compose` 中设置以下变量：
-
-| 环境变量             | 说明                     | 默认值                                                     |
-| -------------------- | ------------------------ | ---------------------------------------------------------- |
-| `BTB_SERVER_NAME`    | Web 服务监听地址         | `0.0.0.0`                                                  |
-| `GRADIO_SERVER_PORT` | Web 服务端口             | `7860`                                                     |
-| `GRADIO_NUM_PORTS`   | Gradio 可用端口池大小    | `100`                                                      |
-| `BTB_CONFIG_PATH`    | 配置文件路径             | 默认 `/app/config.json`，Docker 推荐 `/app/data/config.json`   |
-| `BTB_COOKIES_PATH`   | Cookies 文件路径         | 默认 `/app/cookies.json`，Docker 推荐 `/app/data/cookies.json` |
-| `BTB_LOG_DIR`        | 日志目录                 | 默认 `/app/btb_logs`，Docker 推荐 `/app/data/btb_logs`         |
-| `BTB_SHARE`          | 是否启用 Gradio 公网分享 | `false`                                                    |
-| `BTB_PUSHPLUSTOKEN`  | PushPlus 通知 token      | 空                                                         |
-| `BTB_BARKTOKEN`      | Bark 通知 token          | 空                                                         |
-| `BTB_BARK_VOLUME`      | Bark 重要警告音量（0-10） | `10`（Bark 服务端不传时默认为 5） |
-| `BTB_NTFY_URL`       | ntfy 推送地址            | 空                                                         |
-| `BTB_NTP_SERVERS`     | NTP 服务器列表            | 空，为空时默认依次使用 `ntp.aliyun.com,ntp.tencent.com,cn.ntp.org.cn,time.cloudflare.com` |
+| 环境变量 | 默认值（镜像内） | 说明 |
+| --- | --- | --- |
+| `BTB_BIND` | `0.0.0.0:7860` | HTTP 监听地址 |
+| `BTB_DATA_DIR` | `/data` | 数据目录 |
+| `BTB_WEB_DIST` | `/app/web` | Web UI 静态资源目录 |
+| `BTB_NTP_SERVERS` | 内置列表 | 逗号分隔的 NTP 服务器；`none` 禁用 NTP |
+| `BTB_RELEASES_URL` | 本仓库 GitHub Releases API | 更新检查使用的 Releases 接口 |
 
 ## 更新镜像
 
-如果要更新到最新镜像：
-
 ```bash
-docker pull ghcr.io/mikumifa/bilitickerbuy:latest
+docker pull ghcr.io/cddkl/bilitickerbuy-rs:latest
 docker rm -f bilitickerbuy
 docker run -d \
   --name bilitickerbuy \
   -p 7860:7860 \
-  -e BTB_SERVER_NAME=0.0.0.0 \
-  -e GRADIO_SERVER_PORT=7860 \
-  -e GRADIO_NUM_PORTS=100 \
-  -e BTB_CONFIG_PATH=/app/data/config.json \
-  -e BTB_COOKIES_PATH=/app/data/cookies.json \
-  -e BTB_LOG_DIR=/app/data/btb_logs \
-  -v $(pwd)/data:/app/data \
-  ghcr.io/mikumifa/bilitickerbuy:latest
+  -v $(pwd)/data:/data \
+  ghcr.io/cddkl/bilitickerbuy-rs:latest
 ```
 
-如果你使用固定版本，把 `latest` 替换成目标版本标签即可，例如：
+如果使用固定版本，将 `latest` 替换为目标版本标签，例如：
 
 ```bash
-ghcr.io/mikumifa/bilitickerbuy:v2.15.8
+ghcr.io/cddkl/bilitickerbuy-rs:v0.1.0
 ```
 
-如果使用的是 `docker compose`，修改镜像标签后执行：
+使用 `docker compose` 时，修改镜像标签后执行：
 
 ```bash
 docker compose pull
@@ -187,35 +134,10 @@ docker compose up -d
 
 ### 配置和登录状态丢失
 
-如果没有挂载 `config.json`、`cookies.json`、`btb_logs`、`btb_runs`，删除容器后这些内容会一起丢失。长期部署时建议使用 `docker compose`，或者至少在 `docker run` 中加上数据卷挂载。
+确保挂载了 `/data`，例如 `-v $(pwd)/data:/data`。否则删除容器后数据会一起丢失。
 
-### 报错 `IsADirectoryError: /app/config.json`
+### 查看可用标签
 
-这通常说明你把一个目录挂载到了本应是文件的配置路径上。
+GitHub Packages 页面：
 
-修复方式：
-
-1. 删除错误创建的目录
-2. 重新创建 `config.json` 和 `cookies.json` 空文件
-3. 改用整目录挂载 `./data:/app/data`
-4. 把 `BTB_CONFIG_PATH` 设置为 `/app/data/config.json`
-5. 把 `BTB_COOKIES_PATH` 设置为 `/app/data/cookies.json`
-
-### 报错 `gradio.exceptions.InvalidPathError`
-
-这通常说明你把持久化文件放在了 `/data` 这种不在 Gradio 默认允许范围内的目录。
-
-最直接的修复是把数据目录挂到 `/app/data`，因为 `/app` 就是应用当前工作目录：
-
-```bash
--e BTB_CONFIG_PATH=/app/data/config.json \
--e BTB_COOKIES_PATH=/app/data/cookies.json \
--e BTB_LOG_DIR=/app/data/btb_logs \
--v $(pwd)/data:/app/data \
-```
-
-### 想使用其他标签
-
-可在 GitHub Packages 页面查看当前可用标签：
-
-`https://github.com/mikumifa/biliTickerBuy/pkgs/container/bilitickerbuy`
+`https://github.com/CDDKL/biliTickerBuy-rs/pkgs/container/bilitickerbuy-rs`

@@ -10,28 +10,28 @@ const tips = [
 ];
 const links = [
   {
-    href: "https://github.com/mikumifa/biliTickerBuy",
+    href: "https://github.com/CDDKL/biliTickerBuy-rs",
     title: "项目地址",
-    sub: "mikumifa/biliTickerBuy",
+    sub: "CDDKL/biliTickerBuy-rs",
     icon: "i-lucide-github",
   },
   {
-    href: "https://github.com/mikumifa/biliTickerBuy/discussions",
-    title: "讨论区 (Discussions)",
-    sub: "分享经验、交流心得",
-    icon: "i-lucide-messages-square",
+    href: "https://github.com/CDDKL/biliTickerBuy-rs/blob/main/docs/installation.md",
+    title: "安装文档",
+    sub: "下载、解压与运行说明",
+    icon: "i-lucide-book-open-text",
   },
   {
-    href: "https://github.com/mikumifa/biliTickerBuy/issues",
+    href: "https://github.com/CDDKL/biliTickerBuy-rs/issues",
     title: "问题反馈 (Issues)",
     sub: "漏洞反馈与需求建议",
     icon: "i-lucide-bug",
   },
   {
-    href: "https://github.com/mikumifa/biliTickerBuy/wiki/%E6%8A%A2%E7%A5%A8%E8%AF%B4%E6%98%8E",
-    title: "文档说明 (Wiki)",
-    sub: "查看抢票说明书",
-    icon: "i-lucide-book-open-text",
+    href: "https://github.com/mikumifa/biliTickerBuy",
+    title: "上游项目",
+    sub: "mikumifa/biliTickerBuy",
+    icon: "i-lucide-git-fork",
   },
 ];
 </script>

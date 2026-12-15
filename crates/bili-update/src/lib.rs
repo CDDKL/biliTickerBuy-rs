@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::str::FromStr;
 
 pub const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/mikumifa/biliTickerBuy/releases";
+    "https://api.github.com/repos/CDDKL/biliTickerBuy-rs/releases";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Channel {
