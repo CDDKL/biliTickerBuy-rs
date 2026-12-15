@@ -55,9 +55,8 @@ cargo run -p btb-server      # Rust API server on http://127.0.0.1:7860
 
 ### Shipping check
 
-When: personal **Merge** phase, after landing on the default branch (no PR). Created on the **first** such Merge; later Merges only run the script.
+When: personal **Merge** phase, after landing on the default branch (no PR). Waits for the `CI` and `Container Image` workflows on the pushed commit to succeed and confirms the `ghcr.io/cddkl/bilitickerbuy-rs:latest` manifest is reachable.
 
 ```bash
-# Filled in on first Merge, e.g.:
 bash agents/scripts/check-shipping.sh
 ```
