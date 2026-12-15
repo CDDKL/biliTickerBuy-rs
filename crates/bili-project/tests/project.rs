@@ -247,17 +247,17 @@ fn purchase_context_e2e_via_mock() {
     assert_eq!(t["price"], 11000); // express fee added without e-ticket
     assert_eq!(
         t["display"],
-        "Day1 - VIP - ￥110 - 可购买 - 【起售时间：2026-06-01 12:00:00】"
+        "Day1 - VIP - ￥110.0 - 可购买 - 【起售时间：2026-06-01 12:00:00】"
     );
     let cfg = build_ticket_config(&ctx, &sel(), &[]).unwrap();
     assert_eq!(cfg["deliver_info"]["addr"], "上海上海浦东x路");
     assert_eq!(
         cfg["detail"],
-        "alpha-BW-Day1 - VIP - ￥110 - 可购买 - 【起售时间：2026-06-01 12:00:00】-张三"
+        "alpha-BW-Day1 - VIP - ￥110.0 - 可购买 - 【起售时间：2026-06-01 12:00:00】-张三"
     );
     assert_eq!(
         config_file_name(&cfg),
-        "alpha-BW-Day1_-_VIP_-_￥110_-_可购买_-_【起售时间：2026-06-01_12_00_00】-张三.json"
+        "alpha-BW-Day1_-_VIP_-_￥110.0_-_可购买_-_【起售时间：2026-06-01_12_00_00】-张三.json"
     );
     s.mock(
         "GET",
@@ -265,5 +265,151 @@ fn purchase_context_e2e_via_mock() {
         vec![MockResponse::json(
             json!({"errno": 100001, "msg": "项目不存在"}),
         )],
+    );
+}
+
+// ---- port of tests/test_project_ticket_renovation.py ----
+fn ticket_renovation_payload() -> Value {
+    json!({
+        "code": 0,
+        "success": true,
+        "data": {
+            "projectId": 1003217,
+            "projectName": "新版票务活动",
+            "hotProject": true,
+            "endTime": 1760000000000i64,
+            "salesDates": [{"dateStr": "2026-10-09", "week": "周五"}],
+            "skuVenueInfo": {"venueName": "测试场馆", "addressDetail": "测试路 1 号"},
+            "screenList": [{
+                "screenId": 345,
+                "screenName": "2026-10-09 19:00",
+                "startTime": 1760000000000i64,
+                "expressFee": 0,
+                "ticketList": [{
+                    "skuId": 456,
+                    "skuName": "VIP 票",
+                    "price": 12800,
+                    "saleStart": "2026-08-01 12:00:00",
+                    "saleFlagNumber": 101,
+                    "canClick": false
+                }]
+            }]
+        }
+    })
+}
+
+#[test]
+fn test_ticket_renovation_link_extracts_project_id() {
+    assert_eq!(
+        extract_project_id(
+            "https://mall.bilibili.com/neul-next/ticket-renovation/detail.html?bilibiliappTest=&id=1003217"
+        ),
+        Ok(1003217)
+    );
+}
+
+#[test]
+fn test_new_ticket_renovation_payload_normalizes_camel_case_ticket_fields() {
+    let s = MockServer::start();
+    s.mock(
+        "POST",
+        "/mall-search-items/items_detail/info",
+        vec![MockResponse::json(ticket_renovation_payload())],
+    );
+    let c = BiliClient::new(Endpoints::all(s.url()));
+    let payload = fetch_project_payload_new(&c, 1003217).unwrap();
+    let post = &s.requests_to("/mall-search-items/items_detail/info")[0];
+    assert_eq!(post.header("origin"), Some("https://mall.bilibili.com"));
+    assert_eq!(
+        post.header("referer"),
+        Some("https://mall.bilibili.com/neul-next/ticket-renovation/detail.html?bilibiliappTest=&id=1003217")
+    );
+    let sent: Value = serde_json::from_str(&post.body).unwrap();
+    assert_eq!(sent, json!({"itemsId": 1003217, "itemsDetailPageType": 3}));
+    assert_eq!(payload["name"], "新版票务活动");
+    assert_eq!(
+        payload["sales_dates"],
+        json!([{"dateStr": "2026-10-09", "week": "周五", "date": "2026-10-09"}])
+    );
+    assert_eq!(
+        payload["venue_info"],
+        json!({
+            "venueName": "测试场馆",
+            "addressDetail": "测试路 1 号",
+            "name": "测试场馆",
+            "address_detail": "测试路 1 号"
+        })
+    );
+    assert_eq!(payload["start_time"], 1760000000);
+    assert_eq!(payload["end_time"], 1760000000);
+    assert_eq!(
+        payload["screen_list"],
+        json!([{
+            "screenId": 345,
+            "screenName": "2026-10-09 19:00",
+            "startTime": 1760000000000i64,
+            "expressFee": 0,
+            "ticketList": [{
+                "skuId": 456,
+                "skuName": "VIP 票",
+                "price": 12800,
+                "saleStart": "2026-08-01 12:00:00",
+                "saleFlagNumber": 101,
+                "canClick": false
+            }],
+            "id": 345,
+            "name": "2026-10-09 19:00",
+            "project_id": 1003217,
+            "express_fee": 0,
+            "start_time": 1760000000,
+            "start_time_str": "",
+            "ticket_list": [{
+                "skuId": 456,
+                "skuName": "VIP 票",
+                "price": 12800,
+                "saleStart": "2026-08-01 12:00:00",
+                "saleFlagNumber": 101,
+                "canClick": false,
+                "id": 456,
+                "desc": "VIP 票",
+                "sale_start": "2026-08-01 12:00:00",
+                "project_id": 1003217,
+                "screen_id": 345,
+                "screen_name": "2026-10-09 19:00",
+                "sale_flag_number": 101,
+                "clickable": false
+            }]
+        }])
+    );
+}
+
+#[test]
+fn test_new_ticket_renovation_ticket_list_produces_order_option() {
+    let s = MockServer::start();
+    s.mock(
+        "POST",
+        "/mall-search-items/items_detail/info",
+        vec![MockResponse::json(ticket_renovation_payload())],
+    );
+    s.mock(
+        "GET",
+        "/api/ticket/linkgoods/list",
+        vec![MockResponse::json(
+            json!({"errno": 0, "data": {"list": []}}),
+        )],
+    );
+    let c = BiliClient::new(Endpoints::all(s.url()));
+    let payload = fetch_project_payload_new(&c, 1003217).unwrap();
+    let options = fetch_ticket_options(&c, &payload, None).unwrap();
+    assert_eq!(options.len(), 1);
+    let option = &options[0];
+    assert_eq!(option["id"], 456);
+    assert_eq!(option["project_id"], 1003217);
+    assert_eq!(option["screen_id"], 345);
+    assert_eq!(option["price"], 12800);
+    assert_eq!(option["sale_status"], "未开始");
+    assert_eq!(
+        option["display"],
+        "2026-10-09 19:00 - VIP 票 - ￥128.0 - 未开始 - 【起售时间：2026-08-01 12:00:00】"
     );
 }

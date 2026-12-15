@@ -1,10 +1,21 @@
 //! Project / ticket / buyer / address lookup and ticket-config generation
 //! (port of `interface/project.py`, `interface/config.py`, `tab/go.py` preview).
-//! Uses the `project/getV2` API; the newer mall `items_detail` normalisation is not ported.
+//! New mall `items_detail/info` responses are normalized and fall back to the
+//! legacy `project/getV2` API when the new endpoint fails.
 use bili_auth::Cookie;
 use bili_http::{errno, BiliClient};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+
+/// New mall project detail API endpoint (ticket renovation page).
+pub const NEW_PROJECT_DETAIL_URL: &str =
+    "https://mall.bilibili.com/mall-search-items/items_detail/info";
+/// Public ticket renovation detail page URL.
+pub const NEW_PROJECT_DETAIL_PAGE_URL: &str =
+    "https://mall.bilibili.com/neul-next/ticket-renovation/detail.html";
+/// Legacy show project detail API endpoint.
+pub const OLD_PROJECT_DETAIL_URL: &str =
+    "https://show.bilibili.com/api/ticket/project/getV2";
 
 pub fn extract_project_id(input: &str) -> Result<i64, String> {
     let t = input.trim();
@@ -114,7 +125,398 @@ pub fn normalize_link_sale_start(ticket: &Value, screen: &Value) -> String {
     }
 }
 
-pub fn fetch_project(c: &BiliClient, project_id: i64) -> Result<Value, String> {
+/// Returns the first key whose value is neither `null` nor an empty string.
+fn first_value<'a>(payload: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    for key in keys {
+        let Some(value) = payload.get(*key) else {
+            continue;
+        };
+        let empty = match value {
+            Value::Null => true,
+            Value::String(s) => s.is_empty(),
+            _ => false,
+        };
+        if !empty {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Converts a JSON scalar to an integer the way Python's `int()` does,
+/// returning `default` when conversion fails.
+fn coerce_int(value: Option<&Value>, default: i64) -> i64 {
+    let Some(value) = value else {
+        return default;
+    };
+    match value {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i
+            } else if let Some(f) = n.as_f64() {
+                f as i64
+            } else {
+                default
+            }
+        }
+        Value::String(s) => s.trim().parse::<i64>().or_else(|_| {
+            s.trim()
+                .parse::<f64>()
+                .map(|f| f as i64)
+                .map_err(|_| ())
+        }).unwrap_or(default),
+        Value::Bool(b) => {
+            if *b {
+                1
+            } else {
+                0
+            }
+        }
+        _ => default,
+    }
+}
+
+/// Checks whether a JSON value is Python-falsy (used for `bool(...)` fields).
+fn is_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None => false,
+        Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+/// Converts a JSON scalar to Python `str()` output.
+fn py_string(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => "None".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Bool(true)) => "True".to_string(),
+        Some(Value::Bool(false)) => "False".to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// Normalizes an epoch value to seconds (milliseconds are divided by 1000).
+fn normalize_epoch_seconds(value: Option<&Value>) -> i64 {
+    let timestamp = coerce_int(value, 0);
+    if timestamp > 100_000_000_000 {
+        timestamp / 1000
+    } else {
+        timestamp
+    }
+}
+
+/// Normalizes a new-API ticket object, mirroring camelCase fields onto the
+/// legacy snake_case keys used by the purchase flow.
+pub fn normalize_new_ticket(
+    ticket: &Value,
+    project_id: i64,
+    screen_id: &Value,
+    screen_name: &Value,
+) -> Value {
+    let mut normalized = ticket.as_object().cloned().unwrap_or_default();
+    let sale_flag = ticket
+        .get("sale_flag")
+        .filter(|v| !is_empty_value(v))
+        .or_else(|| ticket.get("saleFlag").filter(|v| !is_empty_value(v)))
+        .cloned();
+    let mut sale_flag_number = ticket
+        .get("sale_flag_number")
+        .filter(|v| !is_empty_value(v))
+        .or_else(|| ticket.get("saleFlagNumber").filter(|v| !is_empty_value(v)))
+        .cloned();
+    if let Some(Value::Object(flag_obj)) = sale_flag.as_ref() {
+        let flag_value = Value::Object(flag_obj.clone());
+        let nested = first_value(
+            &flag_value,
+            &["number", "sale_flag_number", "saleFlagNumber"],
+        );
+        if let Some(value) = nested {
+            sale_flag_number = Some(value.clone());
+        }
+    }
+    let fb = |keys: &[&str], default: Value| -> Value {
+        first_value(ticket, keys)
+            .cloned()
+            .unwrap_or(default)
+    };
+    normalized.insert(
+        "id".into(),
+        fb(&["id", "sku_id", "skuId"], Value::Null),
+    );
+    normalized.insert(
+        "desc".into(),
+        fb(
+            &[
+                "desc",
+                "ticket_desc",
+                "ticketDesc",
+                "sku_desc",
+                "skuDesc",
+                "sku_name",
+                "skuName",
+                "name",
+            ],
+            json!(""),
+        ),
+    );
+    normalized.insert(
+        "price".into(),
+        json!(coerce_int(
+            first_value(ticket, &["price", "ticket_price", "ticketPrice"]),
+            0
+        )),
+    );
+    normalized.insert(
+        "sale_start".into(),
+        fb(&["sale_start", "saleStart"], json!("")),
+    );
+    normalized.insert(
+        "project_id".into(),
+        json!(coerce_int(
+            first_value(ticket, &["project_id", "projectId"]),
+            project_id
+        )),
+    );
+    normalized.insert(
+        "screen_id".into(),
+        fb(&["screen_id", "screenId"], screen_id.clone()),
+    );
+    normalized.insert(
+        "screen_name".into(),
+        fb(&["screen_name", "screenName"], screen_name.clone()),
+    );
+    if let Some(flag) = sale_flag {
+        normalized.insert("sale_flag".into(), flag);
+    }
+    if let Some(number) = sale_flag_number {
+        normalized.insert("sale_flag_number".into(), number);
+    }
+    if !normalized.contains_key("clickable") {
+        if let Some(can_click) = ticket.get("canClick") {
+            normalized.insert("clickable".into(), json!(is_truthy(Some(can_click))));
+        }
+    }
+    Value::Object(normalized)
+}
+
+/// Returns whether a JSON value counts as empty for `_first_value` (`null` or
+/// empty string).
+fn is_empty_value(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(s) => s.is_empty(),
+        _ => false,
+    }
+}
+
+/// Normalizes a new-API screen object and its nested ticket list.
+pub fn normalize_new_screen(screen: &Value, project_id: i64) -> Value {
+    let mut normalized = screen.as_object().cloned().unwrap_or_default();
+    let screen_id = first_value(screen, &["id", "screen_id", "screenId"])
+        .cloned()
+        .unwrap_or(Value::Null);
+    let screen_name_value = first_value(
+        screen,
+        &[
+            "name",
+            "screen_name",
+            "screenName",
+            "start_time_str",
+            "startTimeStr",
+            "dateStr",
+        ],
+    );
+    let screen_name = Value::String(
+        screen_name_value
+            .map(|v| py_string(Some(v)))
+            .unwrap_or_default(),
+    );
+    let raw_tickets = first_value(screen, &["ticket_list", "ticketList"])
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    normalized.insert("id".into(), screen_id.clone());
+    normalized.insert("name".into(), screen_name.clone());
+    normalized.insert(
+        "project_id".into(),
+        json!(coerce_int(
+            first_value(screen, &["project_id", "projectId"]),
+            project_id
+        )),
+    );
+    normalized.insert(
+        "express_fee".into(),
+        json!(coerce_int(
+            first_value(screen, &["express_fee", "expressFee"]),
+            0
+        )),
+    );
+    normalized.insert(
+        "start_time".into(),
+        json!(normalize_epoch_seconds(first_value(
+            screen,
+            &["start_time", "startTime"]
+        ))),
+    );
+    normalized.insert(
+        "start_time_str".into(),
+        first_value(screen, &["start_time_str", "startTimeStr", "dateStr"])
+            .cloned()
+            .unwrap_or(json!("")),
+    );
+    let tickets: Vec<Value> = raw_tickets
+        .iter()
+        .filter(|t| t.is_object())
+        .map(|t| normalize_new_ticket(t, project_id, &screen_id, &screen_name))
+        .collect();
+    normalized.insert("ticket_list".into(), Value::Array(tickets));
+    Value::Object(normalized)
+}
+
+/// Normalizes the `salesDates` array into objects carrying a `date` key.
+pub fn normalize_sales_dates(raw_dates: Option<&Value>) -> Vec<Value> {
+    let Some(Value::Array(items)) = raw_dates else {
+        return Vec::new();
+    };
+    let mut dates = Vec::new();
+    for item in items {
+        if let Value::Object(obj) = item {
+            let mut normalized = obj.clone();
+            if let Some(date) = first_value(item, &["date", "dateStr"]) {
+                normalized.insert("date".into(), Value::String(py_string(Some(date))));
+            }
+            dates.push(Value::Object(normalized));
+        } else if !is_empty_value(item) {
+            dates.push(json!({"date": py_string(Some(item))}));
+        }
+    }
+    dates
+}
+
+/// Normalizes a new mall `items_detail` data object into the legacy project
+/// payload shape used by the rest of the app.
+pub fn normalize_new_project_payload(
+    new_payload: &Value,
+    project_id: i64,
+) -> Result<Value, String> {
+    let normalized_project_id = coerce_int(
+        first_value(new_payload, &["projectId", "itemsId"]),
+        project_id,
+    );
+    let raw_screens = first_value(new_payload, &["screenList", "screen_list"])
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if raw_screens.is_empty() {
+        return Err("new project response missing screenList".into());
+    }
+    let screens: Vec<Value> = raw_screens
+        .iter()
+        .filter(|s| s.is_object())
+        .map(|s| normalize_new_screen(s, normalized_project_id))
+        .collect();
+    let screen_start_times: Vec<i64> = screens
+        .iter()
+        .map(|s| normalize_epoch_seconds(s.get("start_time")))
+        .filter(|t| *t > 0)
+        .collect();
+    let mut venue_info = match new_payload.get("skuVenueInfo") {
+        Some(Value::Object(obj)) => obj.clone(),
+        _ => Map::new(),
+    };
+    let venue_name = first_value(
+        &Value::Object(venue_info.clone()),
+        &["name", "venue_name", "venueName"],
+    )
+    .cloned()
+    .unwrap_or(json!(""));
+    venue_info.insert("name".into(), venue_name);
+    let address_detail = first_value(
+        &Value::Object(venue_info.clone()),
+        &["address_detail", "addressDetail"],
+    )
+    .cloned()
+    .unwrap_or(json!(""));
+    venue_info.insert("address_detail".into(), address_detail);
+
+    let end_time_raw = normalize_epoch_seconds(first_value(new_payload, &["endTime", "end_time"]));
+    let end_time = if end_time_raw != 0 {
+        end_time_raw
+    } else {
+        screen_start_times.iter().copied().max().unwrap_or(0)
+    };
+    let start_time = screen_start_times.iter().copied().min().unwrap_or(0);
+    let has_eticket = !screens.iter().any(|screen| {
+        coerce_int(screen.get("express_fee"), 0) > 0
+    });
+    Ok(json!({
+        "id": normalized_project_id,
+        "name": first_value(new_payload, &["projectName", "project_name"]).cloned().unwrap_or(json!("")),
+        "hotProject": is_truthy(first_value(new_payload, &["hotProject", "hot_project"])),
+        "has_eticket": has_eticket,
+        "screen_list": screens,
+        "sales_dates": normalize_sales_dates(first_value(new_payload, &["salesDates", "sales_dates"])),
+        "venue_info": venue_info,
+        "start_time": start_time,
+        "end_time": end_time,
+    }))
+}
+
+/// Fetches and normalizes project detail from the new mall `items_detail` API.
+pub fn fetch_project_payload_new(c: &BiliClient, project_id: i64) -> Result<Value, String> {
+    let mall = c.endpoints.mall.trim_end_matches('/');
+    let referer = format!("{NEW_PROJECT_DETAIL_PAGE_URL}?bilibiliappTest=&id={project_id}");
+    let url = format!("{mall}/mall-search-items/items_detail/info");
+    let response = c
+        .post_json_with(
+            &url,
+            &json!({"itemsId": project_id, "itemsDetailPageType": 3}),
+            &[
+                ("origin", "https://mall.bilibili.com"),
+                ("referer", &referer),
+            ],
+        )
+        .map_err(|e| e.to_string())?
+        .json()
+        .map_err(|e| e.to_string())?;
+    let errno_value = if let Some(obj) = response.as_object() {
+        if let Some(code) = obj.get("code") {
+            Some(code.clone())
+        } else {
+            obj.get("errno").cloned()
+        }
+    } else {
+        None
+    };
+    let errno_ok = match errno_value.as_ref() {
+        None => true,
+        Some(Value::Null) => true,
+        Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+        Some(Value::Bool(b)) => !*b,
+        _ => false,
+    };
+    if response.get("success") == Some(&Value::Bool(false)) || !errno_ok {
+        let message = response
+            .get("message")
+            .or_else(|| response.get("msg"))
+            .and_then(Value::as_str)
+            .unwrap_or("failed to fetch new project");
+        return Err(message.to_string());
+    }
+    let data = response
+        .get("data")
+        .filter(|v| v.is_object())
+        .ok_or("new project response data is empty")?;
+    normalize_new_project_payload(data, project_id)
+}
+
+/// Fetches project detail from the legacy `project/getV2` API.
+pub fn fetch_project_payload_old(c: &BiliClient, project_id: i64) -> Result<Value, String> {
     let v = c
         .get_json(&format!(
             "{}/api/ticket/project/getV2?version=134&id={project_id}&project_id={project_id}",
@@ -130,7 +532,21 @@ pub fn fetch_project(c: &BiliClient, project_id: i64) -> Result<Value, String> {
     }
     match v.get("data") {
         Some(d @ Value::Object(_)) => Ok(d.clone()),
-        _ => Err("project response data is empty".into()),
+        _ => Err("old project response data is empty".into()),
+    }
+}
+
+/// Fetches project detail, preferring the new mall API and falling back to the
+/// legacy API when it fails.
+pub fn fetch_project(c: &BiliClient, project_id: i64) -> Result<Value, String> {
+    match fetch_project_payload_new(c, project_id) {
+        Ok(payload) => Ok(payload),
+        Err(new_error) => match fetch_project_payload_old(c, project_id) {
+            Ok(payload) => Ok(payload),
+            Err(old_error) => Err(format!(
+                "failed to fetch project detail from new and old APIs: new={new_error}; old={old_error}"
+            )),
+        },
     }
 }
 
@@ -208,11 +624,17 @@ pub fn build_ticket_option(screen: &Value, ticket: &Value, hot: bool, has_eticke
     o["is_hot_project"] = json!(hot);
     o["project_id"] = screen.get("project_id").cloned().unwrap_or(Value::Null);
     o["sale_status"] = json!(sale_status(ticket));
+    let price_value = price as f64 / 100.0;
+    let price_text = if price_value.fract() == 0.0 {
+        format!("{price_value:.1}")
+    } else {
+        format!("{price_value}")
+    };
     o["display"] = json!(format!(
         "{} - {} - ￥{} - {} - 【起售时间：{}】",
         screen["name"].as_str().unwrap_or(""),
         ticket["desc"].as_str().unwrap_or(""),
-        price as f64 / 100.0,
+        price_text,
         o["sale_status"].as_str().unwrap_or(""),
         ticket
             .get("sale_start")
