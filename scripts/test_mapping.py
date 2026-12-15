@@ -112,17 +112,78 @@ MAP: dict[str, tuple[str, dict[str, str | None], str]] = {
         "test_notifier_base_default_timeout_is_module_default": "config_defaults_timeouts_and_registration",
         "test_send_all_sync_honors_configured_retries": "send_once_sync_exhausts_retries_and_fails",
     }, "env/CLI/runtime config layering not ported yet"),
+    "test_bili_request_h2_recovery.py": ("crates/bili-http/tests/h2_client.rs", {
+        "test_request_retries_once_after_h2_local_protocol_error": "test_request_retries_once_after_h2_local_protocol_error",
+        "test_request_raises_connection_error_after_second_h2_local_protocol_error": "test_request_raises_connection_error_after_second_h2_local_protocol_error",
+        "test_request_raises_connection_error_after_second_read_timeout": "test_request_raises_connection_error_after_second_read_timeout",
+    }, ""),
+    "test_bili_request_maintenance.py": ("crates/bili-http/tests/h2_client.rs", {
+        "test_handle_100001_calls_registered_handler": "test_handle_100001_calls_registered_handler",
+        "test_handle_100001_ignores_other_errno": "test_handle_100001_ignores_other_errno",
+    }, ""),
+    "test_buy_refresh_count.py": ("crates/bili-purchase/tests/buy_refresh_count.rs", {
+        "test_trigger_after_target_count_then_resets": "trigger_after_target_count_then_resets",
+        "test_fetch_not_concurrent_with_create": "fetch_not_concurrent_with_create",
+        "test_disabled_when_max_zero": "disabled_when_max_zero",
+        "test_disabled_when_min_greater_than_max": "disabled_when_min_greater_than_max",
+        "test_100001_resets_counter": "test_100001_resets_counter",
+        "test_default_config_values": "test_default_config_values",
+    }, "rate_limit_delay default is 300ms in Rust (shared token bucket diff)"),
+    "test_local_fanout_proxy_strategy.py": ("crates/bili-http/tests/h2_client.rs", {
+        "test_task_proxy_list_includes_direct_when_enabled": "crates/bili-proxy/tests/proxy_manager.rs::test_task_proxy_list_includes_direct_when_enabled",
+        "test_task_proxy_list_excludes_direct_when_disabled": "crates/bili-proxy/tests/proxy_manager.rs::test_task_proxy_list_excludes_direct_when_disabled",
+        "test_task_proxy_list_can_require_configured_proxy": "crates/bili-proxy/tests/proxy_manager.rs::test_task_proxy_list_can_require_configured_proxy",
+        "test_runtime_strategy_flows_into_buy_config": "crates/bili-purchase/tests/local_fanout_config.rs::test_runtime_strategy_flows_into_buy_config",
+        "test_runtime_uses_default_h2_connections_per_source_ip": "crates/bili-purchase/tests/local_fanout_config.rs::test_runtime_uses_default_h2_connections_per_source_ip",
+        "test_h2_client_constructor_uses_abstract_client_interface": "test_h2_client_constructor_uses_abstract_client_interface",
+        "test_h2_send_forwards_current_headers_and_resets_stale_values": "test_h2_send_forwards_current_headers_and_resets_stale_values",
+        "test_replace_proxy_pool_updates_h2_client_options": "test_replace_proxy_pool_updates_h2_client_options",
+        "test_proxy_pool_fanout_builds_one_create_connection_per_proxy": "test_proxy_pool_fanout_builds_one_create_connection_per_proxy",
+        "test_proxy_pool_fanout_can_use_direct_single_source": "test_proxy_pool_fanout_can_use_direct_single_source",
+        "test_proxy_pool_fanout_detects_percent_encoded_create_v2_path": "test_proxy_pool_fanout_detects_percent_encoded_create_v2_path",
+        "test_proxy_pool_fanout_prefers_success_from_one_round": "test_proxy_pool_fanout_prefers_success_from_one_round",
+        "test_proxy_pool_fanout_returns_best_failure_after_one_round": "test_proxy_pool_fanout_returns_best_failure_after_one_round",
+        "test_proxy_pool_fanout_prefers_900001_before_other_failures": "test_proxy_pool_fanout_prefers_900001_before_other_failures",
+        "test_proxy_pool_fanout_raises_when_all_slots_fail_once": "test_proxy_pool_fanout_raises_when_all_slots_fail_once",
+    }, ""),
+    "test_project_ticket_renovation.py": ("crates/bili-project/tests/project_renovation.rs", {
+        "test_ticket_renovation_link_extracts_project_id": "ticket_renovation_link_extracts_project_id",
+        "test_new_ticket_renovation_payload_normalizes_camel_case_ticket_fields": "new_ticket_renovation_payload_normalizes_camel_case_ticket_fields",
+        "test_new_ticket_renovation_ticket_list_produces_order_option": "new_ticket_renovation_ticket_list_produces_order_option",
+    }, ""),
+    "test_proxy_api_provider.py": ("crates/bili-proxy/tests/proxy_api_provider.rs", {
+        "test_build_proxy_api_url_preserves_existing_provider_demo_params": "build_proxy_api_url_preserves_existing_provider_demo_params",
+        "test_build_proxy_api_url_fills_blank_known_params_only": "build_proxy_api_url_fills_blank_known_params_only",
+        "test_detect_proxy_api_profile_by_common_provider_hosts": "detect_proxy_api_profile_by_common_provider_hosts",
+        "test_build_proxy_api_request_adds_profile_specific_missing_params": "build_proxy_api_request_adds_profile_specific_missing_params",
+        "test_build_proxy_api_request_does_not_add_params_for_unknown_provider": "build_proxy_api_request_does_not_add_params_for_unknown_provider",
+        "test_parse_youdaili_success_response_as_http_proxy": "parse_youdaili_success_response_as_http_proxy",
+        "test_parse_youdaili_success_response_as_socks_proxy": "parse_youdaili_success_response_as_socks_proxy",
+        "test_parse_proxy_api_keeps_auth_from_standard_url": "parse_proxy_api_keeps_auth_from_standard_url",
+        "test_parse_proxy_api_keeps_auth_from_host_port_user_pass": "parse_proxy_api_keeps_auth_from_host_port_user_pass",
+        "test_parse_proxy_api_keeps_auth_from_object_fields": "parse_proxy_api_keeps_auth_from_object_fields",
+        "test_parse_proxy_api_merges_auth_fields_with_proxy_field": "parse_proxy_api_merges_auth_fields_with_proxy_field",
+        "test_parse_proxy_api_keeps_auth_for_socks5_url": "parse_proxy_api_keeps_auth_for_socks5_url",
+        "test_parse_proxy_api_response_text_extracts_plain_lines": "parse_proxy_api_response_text_extracts_plain_lines",
+        "test_parse_proxy_api_response_text_extracts_csv_like_rows": "parse_proxy_api_response_text_extracts_csv_like_rows",
+        "test_parse_proxy_api_response_walks_nested_provider_payloads": "parse_proxy_api_response_walks_nested_provider_payloads",
+        "test_parse_proxy_api_response_accepts_json_list_root": "parse_proxy_api_response_accepts_json_list_root",
+        "test_parse_proxy_api_response_auto_defaults_bare_proxy_to_http": "parse_proxy_api_response_auto_defaults_bare_proxy_to_http",
+        "test_parse_proxy_api_response_auto_keeps_explicit_proxy_scheme": "parse_proxy_api_response_auto_keeps_explicit_proxy_scheme",
+        "test_parse_proxy_api_response_extracts_more_proxy_fields_and_ttl_metadata": "parse_proxy_api_response_extracts_more_proxy_fields_and_ttl_metadata",
+        "test_parse_proxy_api_response_text_accepts_xml_payload": "parse_proxy_api_response_text_accepts_xml_payload",
+        "test_parse_proxy_api_response_detects_provider_failure_codes": "parse_proxy_api_response_detects_provider_failure_codes",
+        "test_parse_zdaye_success_code_10001_as_success": "parse_zdaye_success_code_10001_as_success",
+        "test_fetch_proxy_api_parses_text_response": "fetch_proxy_api_parses_text_response",
+        "test_fetch_proxy_api_result_can_replace_proxy_manager_pool": "fetch_proxy_api_result_can_replace_proxy_manager_pool",
+        "test_mask_proxy_api_url_redacts_sensitive_query_values": "mask_proxy_api_url_redacts_sensitive_query_values",
+        "test_parse_youdaili_failure_response_raises": "parse_youdaili_failure_response_raises",
+    }, ""),
 }
 NOTES = {
-    "test_bili_request_h2_recovery.py": "HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive)",
-    "test_bili_request_maintenance.py": "100001 handler hook not ported (flow treats 100001 as retry)",
-    "test_buy_env_vars.py": "BuyConfig env/CLI layering not ported",
-    "test_buy_refresh_count.py": "periodic project re-check during create not ported",
-    "test_local_fanout_proxy_strategy.py": "proxy fan-out / h2 not ported",
-    "test_notifier_exit_ordering.py": "process-exit ordering is Python/os._exit specific",
-    "test_project_ticket_renovation.py": "new mall project API normalisation not ported",
-    "test_proxy_api_provider.py": "proxy API providers not ported",
-    "test_task_log_controls.py": "POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped)",
+            "test_buy_env_vars.py": "BuyConfig env/CLI layering not ported",
+            "test_notifier_exit_ordering.py": "process-exit ordering is Python/os._exit specific",
+            "test_task_log_controls.py": "POSIX process control: Rust runs tasks as threads (stop covered by btb-server api.rs::stop_task_ends_as_stopped)",
 }
 
 rows = ["| Python test | Rust test | Status |", "|---|---|---|"]
@@ -135,7 +196,7 @@ for f in sorted((ROOT / "tests").glob("test_*.py")):
         target = mapping.get(n)
         if target:
             ported += 1
-            ref = target if target.startswith("apps/") else f"{rust_file}::{target}"
+            ref = target if target.startswith(("apps/", "crates/")) else f"{rust_file}::{target}"
             rows.append(f"| `{f.name}::{n}` | `{ref}` | ✅ |")
         else:
             rows.append(f"| `{f.name}::{n}` | — | ⏳ {note or 'pending'} |")

@@ -8,19 +8,19 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | Crate | 对应 Python | 已移植 | 待移植 |
 |---|---|---|---|
 | `bili-core` | `util/ErrorCodes.py` | 错误码表（含 80110656）、`format_attempt_result` | — |
-| `bili-http` | `util/request/BiliRequest.py` | 阻塞 HTTP 客户端、可配置 base URL（`Endpoints`, `BTB_*_BASE`）、429 → `RateLimited`、非 JSON 识别 | HTTP/2 + JA3 指纹客户端、代理、100001 回调 |
+| `bili-http` | `util/request/BiliRequest.py` | 阻塞 HTTP 客户端、可配置 base URL（`Endpoints`, `BTB_*_BASE`）、429 → `RateLimited`、非 JSON 识别、H2 客户端抽象与本地 fanout 连接池（`FanoutH2Client` / `DefaultH2Connection`）、H2 协议错误/超时一次恢复、代理池与健康冷却、100001 回调 | JA3 指纹（默认请求仍走 ureq 适配器） |
 | `bili-time` | `util/TimeUtil.py` | NTP（`rsntp`）低延迟中位数、会员购 Date 校验、倒计时时钟（NTP 优先） | — |
 | `bili-auth` | `CookieManager.py`, `KVDatabase.py`, `interface/auth.py` | 扫码登录（generate/poll）、nav 用户信息、多账号、TinyDB 格式 `cookies.json` | 短信登录（Python 版本身没有） |
-| `bili-purchase` | `task/*`, `cptoken` | ctoken、prepare/createV2 循环、终止规则、支付信息、购票页闸门、倒计时；**新增**：预热阶段计时、共享令牌桶限速、900001/412/429 指数退避+抖动+Retry-After、100009 低频重试、多账号代理分配与同 IP 警告 | 抢票中途定时复检项目、100001 自动刷新、代理 fan-out |
+| `bili-purchase` | `task/*`, `cptoken` | ctoken、prepare/createV2 循环、终止规则、支付信息、购票页闸门、倒计时；**新增**：预热阶段计时、共享令牌桶限速、900001/412/429 指数退避+抖动+Retry-After、100009 低频重试、多账号代理分配与同 IP 警告、抢票中途按随机 create 次数定时复检项目、100001 重置复检计数、代理 fan-out 配置字段 | — |
 | `bili-notify` | `util/notifer/*`, `PushPlusUtil.py` | Bark / Server酱 Turbo / Server酱³ / PushPlus / Ntfy / MeoW / Telegram，同步重试 + 后台重发 + join | 音频提醒、Telegram 代理 |
 | `bili-update` | `app_update.py` | GitHub release 选择（PEP 440，`pep440_rs`） | 下载/安装 |
 | `bili-config` | `interface/config.py` | 配置 JSON 读取 | 由选择生成配置、校验、BuyConfig env/CLI 层 |
-| `bili-proxy` | `util/proxy/*` | 代理列表解析与轮换 | 代理 API、测试、冷却 |
+| `bili-proxy` | `util/proxy/*` | 代理列表解析/轮换、代理 API 多服务商识别与响应解析、连通性测试与出口 IP、连续失败冷却与指数退避、任务代理列表构建 | — |
 | `bili-testkit` | — | wiremock 阻塞适配器（仅 127.0.0.1） | — |
 | `btb-cli` | `main.py`, `app_cmd/*` | `btb errcode`, `--version` | 抢票命令 |
-| `bili-project` | `interface/project.py`, `interface/config.py`, `tab/go.py` 预览 | 活动/票档/购票人/地址查询（getV2、infoByDate、link-goods 嘉宾票）、选择 → 配置生成、实名预览 | 新版 mall `items_detail` 归一化 |
-| `btb-server` | `tab/*.py` 回调 + `app_cmd/*` 任务管理 | axum 本地 API（127.0.0.1）、SSE 实时日志、线程任务 + 共享限速、停止、推送设置/测试、更新检查、校时、静态托管 | 进程级任务隔离、音频提醒 |
-| Web UI | `tab/*.py` (Gradio) | `apps/webui`（Vue 3 + TS，vite-plus）：生成配置 / 操作抢票 / 日志 / 推送设置 / 检查更新 / 常见问题；深色优先 + 浅色切换 | 代理设置页、多日期批量生成、日志文件下载 |
+| `bili-project` | `interface/project.py`, `interface/config.py`, `tab/go.py` 预览 | 活动/票档/购票人/地址查询（getV2、infoByDate、link-goods 嘉宾票、新版 mall `items_detail` 归一化）、选择 → 配置生成、实名预览 | — |
+| `btb-server` | `tab/*.py` 回调 + `app_cmd/*` 任务管理 | axum 本地 API（127.0.0.1）、按账号查询活动/生成配置、持久化任务卡片（`tasks.json`）与编辑/开始/停止/删除/导出配置、SSE 实时日志、线程任务 + 共享限速、推送设置/测试、代理设置/连通性测试/代理 API 获取、任务代理分配（均匀 / 队列 / 代理池并发）、更新检查、校时、静态托管 | 进程级任务隔离、音频提醒 |
+| Web UI | `tab/*.py` (Gradio) | `apps/webui`（Vue 3 + TS，vite-plus）：抢票任务（合并账号登录与任务卡片；不显示当前账号，已登录账号控件与联系手机号作为同级表单项在最顶部并排显示且样式布局一致，点击已登录账号控件打开账号列表弹窗（各弹窗统一使用 UModal 自带右上角关闭按钮）；时间源与刷新列表按钮紧贴任务列表区域上方；“添加任务”位于任务列表内（空列表居中、非空时在网格末尾）；“添加账号”弹窗内简要展示已登录账号（昵称(UID)）、扫码登录/导入 Cookie 并在打开期间轮询登录状态；“添加任务”弹窗内选账号、查活动、选票档/购票人/地址、设置开抢时间与参数（表单内容按草稿缓存，关闭后重开自动恢复，只有确认添加或点击“清空”才恢复默认值；活动链接或 ID 输入框默认留空，下拉菜单按“活动名称（ID xxx）”显示已查询过的活动并支持删除）；联系手机号/联系人姓名与电话缓存历史下拉并默认填充最近值（保存手机号按钮仅在编辑后可用，保存后显示“已保存”3 秒再恢复禁用）；卡片菜单编辑/开始/停止/导出配置/删除；点击卡片弹出实时日志）/ 日志 / 代理设置 / 推送设置 / 检查更新 / 常见问题；深色优先 + 浅色切换 | 多日期批量生成、日志文件下载 |
 
 ### 与 Python 的行为差异（有意为之）
 
@@ -39,11 +39,11 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 |---|---|---|
 | `test_app_update.py::test_stable_channel_skips_prereleases` | `crates/bili-update/tests/update.rs::stable_channel_skips_prereleases` | ✅ |
 | `test_app_update.py::test_prerelease_channel_selects_newest_version` | `crates/bili-update/tests/update.rs::prerelease_channel_selects_newest_version` | ✅ |
-| `test_bili_request_h2_recovery.py::test_request_retries_once_after_h2_local_protocol_error` | — | ⏳ HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive) |
-| `test_bili_request_h2_recovery.py::test_request_raises_connection_error_after_second_h2_local_protocol_error` | — | ⏳ HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive) |
-| `test_bili_request_h2_recovery.py::test_request_raises_connection_error_after_second_read_timeout` | — | ⏳ HTTP/2 client not ported (ureq is HTTP/1.1 keep-alive) |
-| `test_bili_request_maintenance.py::test_handle_100001_calls_registered_handler` | — | ⏳ 100001 handler hook not ported (flow treats 100001 as retry) |
-| `test_bili_request_maintenance.py::test_handle_100001_ignores_other_errno` | — | ⏳ 100001 handler hook not ported (flow treats 100001 as retry) |
+| `test_bili_request_h2_recovery.py::test_request_retries_once_after_h2_local_protocol_error` | `crates/bili-http/tests/h2_client.rs::test_request_retries_once_after_h2_local_protocol_error` | ✅ |
+| `test_bili_request_h2_recovery.py::test_request_raises_connection_error_after_second_h2_local_protocol_error` | `crates/bili-http/tests/h2_client.rs::test_request_raises_connection_error_after_second_h2_local_protocol_error` | ✅ |
+| `test_bili_request_h2_recovery.py::test_request_raises_connection_error_after_second_read_timeout` | `crates/bili-http/tests/h2_client.rs::test_request_raises_connection_error_after_second_read_timeout` | ✅ |
+| `test_bili_request_maintenance.py::test_handle_100001_calls_registered_handler` | `crates/bili-http/tests/h2_client.rs::test_handle_100001_calls_registered_handler` | ✅ |
+| `test_bili_request_maintenance.py::test_handle_100001_ignores_other_errno` | `crates/bili-http/tests/h2_client.rs::test_handle_100001_ignores_other_errno` | ✅ |
 | `test_bili_request_rate_limit.py::test_request_raises_rate_limit_error` | `crates/bili-http/tests/mock_e2e.rs::request_raises_rate_limit_error` | ✅ |
 | `test_buy_env_vars.py::test_env_applies_when_no_cli` | — | ⏳ BuyConfig env/CLI layering not ported |
 | `test_buy_env_vars.py::test_cli_overrides_env` | — | ⏳ BuyConfig env/CLI layering not ported |
@@ -53,12 +53,12 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_buy_env_vars.py::test_bool_cli_true_overrides_env_absent` | — | ⏳ BuyConfig env/CLI layering not ported |
 | `test_buy_prepare_token.py::test_extract_prepare_token_returns_none_when_missing` | `crates/bili-purchase/tests/helpers.rs::extract_prepare_token_returns_none_when_missing` | ✅ |
 | `test_buy_prepare_token.py::test_extract_prepare_token_returns_string_when_present` | `crates/bili-purchase/tests/helpers.rs::extract_prepare_token_returns_string_when_present` | ✅ |
-| `test_buy_refresh_count.py::test_trigger_after_target_count_then_resets` | — | ⏳ periodic project re-check during create not ported |
-| `test_buy_refresh_count.py::test_fetch_not_concurrent_with_create` | — | ⏳ periodic project re-check during create not ported |
-| `test_buy_refresh_count.py::test_disabled_when_max_zero` | — | ⏳ periodic project re-check during create not ported |
-| `test_buy_refresh_count.py::test_disabled_when_min_greater_than_max` | — | ⏳ periodic project re-check during create not ported |
-| `test_buy_refresh_count.py::test_100001_resets_counter` | — | ⏳ periodic project re-check during create not ported |
-| `test_buy_refresh_count.py::test_default_config_values` | — | ⏳ periodic project re-check during create not ported |
+| `test_buy_refresh_count.py::test_trigger_after_target_count_then_resets` | `crates/bili-purchase/tests/buy_refresh_count.rs::trigger_after_target_count_then_resets` | ✅ |
+| `test_buy_refresh_count.py::test_fetch_not_concurrent_with_create` | `crates/bili-purchase/tests/buy_refresh_count.rs::fetch_not_concurrent_with_create` | ✅ |
+| `test_buy_refresh_count.py::test_disabled_when_max_zero` | `crates/bili-purchase/tests/buy_refresh_count.rs::disabled_when_max_zero` | ✅ |
+| `test_buy_refresh_count.py::test_disabled_when_min_greater_than_max` | `crates/bili-purchase/tests/buy_refresh_count.rs::disabled_when_min_greater_than_max` | ✅ |
+| `test_buy_refresh_count.py::test_100001_resets_counter` | `crates/bili-purchase/tests/buy_refresh_count.rs::test_100001_resets_counter` | ✅ |
+| `test_buy_refresh_count.py::test_default_config_values` | `crates/bili-purchase/tests/buy_refresh_count.rs::test_default_config_values` | ✅ |
 | `test_buy_reprepare_reason.py::test_format_reprepare_reason_includes_cause` | `crates/bili-purchase/tests/helpers.rs::format_reprepare_reason_includes_cause` | ✅ |
 | `test_buy_time_sync.py::test_prepare_create_request_uses_calibrated_timestamp` | `crates/bili-purchase/tests/helpers.rs::prepare_create_request_uses_calibrated_timestamp` | ✅ |
 | `test_buy_time_sync.py::test_wait_until_start_reports_warmup_failure_without_raising` | `crates/bili-purchase/tests/helpers.rs::wait_until_start_reports_warmup_failure_without_raising` | ✅ |
@@ -70,21 +70,21 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_link_goods.py::test_web_config_generation_preserves_guest_ids_and_time` | `crates/bili-project/tests/project.rs::web_config_generation_preserves_guest_ids_and_time` | ✅ |
 | `test_link_goods.py::test_all_dates_keeps_guest_options` | `crates/bili-project/tests/project.rs::all_dates_keeps_guest_options` | ✅ |
 | `test_link_goods.py::test_guest_config_reaches_order_payload_without_parent_id_substitution` | `crates/bili-project/tests/project.rs::guest_config_reaches_order_payload_without_parent_id_substitution` | ✅ |
-| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_includes_direct_when_enabled` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_excludes_direct_when_disabled` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_can_require_configured_proxy` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_runtime_strategy_flows_into_buy_config` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_runtime_uses_default_h2_connections_per_source_ip` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_h2_client_constructor_uses_abstract_client_interface` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_h2_send_forwards_current_headers_and_resets_stale_values` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_replace_proxy_pool_updates_h2_client_options` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_builds_one_create_connection_per_proxy` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_can_use_direct_single_source` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_detects_percent_encoded_create_v2_path` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_prefers_success_from_one_round` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_returns_best_failure_after_one_round` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_prefers_900001_before_other_failures` | — | ⏳ proxy fan-out / h2 not ported |
-| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_raises_when_all_slots_fail_once` | — | ⏳ proxy fan-out / h2 not ported |
+| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_includes_direct_when_enabled` | `crates/bili-proxy/tests/proxy_manager.rs::test_task_proxy_list_includes_direct_when_enabled` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_excludes_direct_when_disabled` | `crates/bili-proxy/tests/proxy_manager.rs::test_task_proxy_list_excludes_direct_when_disabled` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_task_proxy_list_can_require_configured_proxy` | `crates/bili-proxy/tests/proxy_manager.rs::test_task_proxy_list_can_require_configured_proxy` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_runtime_strategy_flows_into_buy_config` | `crates/bili-purchase/tests/local_fanout_config.rs::test_runtime_strategy_flows_into_buy_config` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_runtime_uses_default_h2_connections_per_source_ip` | `crates/bili-purchase/tests/local_fanout_config.rs::test_runtime_uses_default_h2_connections_per_source_ip` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_h2_client_constructor_uses_abstract_client_interface` | `crates/bili-http/tests/h2_client.rs::test_h2_client_constructor_uses_abstract_client_interface` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_h2_send_forwards_current_headers_and_resets_stale_values` | `crates/bili-http/tests/h2_client.rs::test_h2_send_forwards_current_headers_and_resets_stale_values` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_replace_proxy_pool_updates_h2_client_options` | `crates/bili-http/tests/h2_client.rs::test_replace_proxy_pool_updates_h2_client_options` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_builds_one_create_connection_per_proxy` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_builds_one_create_connection_per_proxy` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_can_use_direct_single_source` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_can_use_direct_single_source` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_detects_percent_encoded_create_v2_path` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_detects_percent_encoded_create_v2_path` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_prefers_success_from_one_round` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_prefers_success_from_one_round` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_returns_best_failure_after_one_round` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_returns_best_failure_after_one_round` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_prefers_900001_before_other_failures` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_prefers_900001_before_other_failures` | ✅ |
+| `test_local_fanout_proxy_strategy.py::test_proxy_pool_fanout_raises_when_all_slots_fail_once` | `crates/bili-http/tests/h2_client.rs::test_proxy_pool_fanout_raises_when_all_slots_fail_once` | ✅ |
 | `test_login_account_defaults.py::test_resolve_default_account_choice_prefers_active_uid` | `crates/bili-auth/tests/auth.rs::resolve_default_account_choice_prefers_active_uid` | ✅ |
 | `test_login_account_defaults.py::test_resolve_default_account_choice_falls_back_to_first_choice` | `crates/bili-auth/tests/auth.rs::resolve_default_account_choice_falls_back_to_first_choice` | ✅ |
 | `test_notifier_config_params.py::test_defaults_match_first_round` | `crates/bili-notify/tests/notify.rs::config_defaults_timeouts_and_registration` | ✅ |
@@ -140,35 +140,35 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_payment_result_fields.py::test_build_payment_result_contains_order_and_code_urls` | `crates/bili-purchase/tests/helpers.rs::build_payment_result_contains_order_and_code_urls` | ✅ |
 | `test_payment_result_fields.py::test_build_payment_result_with_fallback_keeps_order_detail_url` | `crates/bili-purchase/tests/helpers.rs::build_payment_result_with_fallback_keeps_order_detail_url` | ✅ |
 | `test_payment_result_fields.py::test_collect_payment_fields_from_event_reads_new_fields` | `crates/bili-purchase/tests/helpers.rs::payment_result_serializes_ui_fields (event → JSON fields)` | ✅ |
-| `test_project_ticket_renovation.py::test_ticket_renovation_link_extracts_project_id` | — | ⏳ new mall project API normalisation not ported |
-| `test_project_ticket_renovation.py::test_new_ticket_renovation_payload_normalizes_camel_case_ticket_fields` | — | ⏳ new mall project API normalisation not ported |
-| `test_project_ticket_renovation.py::test_new_ticket_renovation_ticket_list_produces_order_option` | — | ⏳ new mall project API normalisation not ported |
-| `test_proxy_api_provider.py::test_build_proxy_api_url_preserves_existing_provider_demo_params` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_build_proxy_api_url_fills_blank_known_params_only` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_detect_proxy_api_profile_by_common_provider_hosts` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_build_proxy_api_request_adds_profile_specific_missing_params` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_build_proxy_api_request_does_not_add_params_for_unknown_provider` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_youdaili_success_response_as_http_proxy` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_youdaili_success_response_as_socks_proxy` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_standard_url` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_host_port_user_pass` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_object_fields` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_merges_auth_fields_with_proxy_field` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_for_socks5_url` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_extracts_plain_lines` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_extracts_csv_like_rows` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_walks_nested_provider_payloads` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_accepts_json_list_root` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_auto_defaults_bare_proxy_to_http` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_auto_keeps_explicit_proxy_scheme` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_extracts_more_proxy_fields_and_ttl_metadata` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_accepts_xml_payload` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_proxy_api_response_detects_provider_failure_codes` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_zdaye_success_code_10001_as_success` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_fetch_proxy_api_parses_text_response` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_fetch_proxy_api_result_can_replace_proxy_manager_pool` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_mask_proxy_api_url_redacts_sensitive_query_values` | — | ⏳ proxy API providers not ported |
-| `test_proxy_api_provider.py::test_parse_youdaili_failure_response_raises` | — | ⏳ proxy API providers not ported |
+| `test_project_ticket_renovation.py::test_ticket_renovation_link_extracts_project_id` | `crates/bili-project/tests/project_renovation.rs::ticket_renovation_link_extracts_project_id` | ✅ |
+| `test_project_ticket_renovation.py::test_new_ticket_renovation_payload_normalizes_camel_case_ticket_fields` | `crates/bili-project/tests/project_renovation.rs::new_ticket_renovation_payload_normalizes_camel_case_ticket_fields` | ✅ |
+| `test_project_ticket_renovation.py::test_new_ticket_renovation_ticket_list_produces_order_option` | `crates/bili-project/tests/project_renovation.rs::new_ticket_renovation_ticket_list_produces_order_option` | ✅ |
+| `test_proxy_api_provider.py::test_build_proxy_api_url_preserves_existing_provider_demo_params` | `crates/bili-proxy/tests/proxy_api_provider.rs::build_proxy_api_url_preserves_existing_provider_demo_params` | ✅ |
+| `test_proxy_api_provider.py::test_build_proxy_api_url_fills_blank_known_params_only` | `crates/bili-proxy/tests/proxy_api_provider.rs::build_proxy_api_url_fills_blank_known_params_only` | ✅ |
+| `test_proxy_api_provider.py::test_detect_proxy_api_profile_by_common_provider_hosts` | `crates/bili-proxy/tests/proxy_api_provider.rs::detect_proxy_api_profile_by_common_provider_hosts` | ✅ |
+| `test_proxy_api_provider.py::test_build_proxy_api_request_adds_profile_specific_missing_params` | `crates/bili-proxy/tests/proxy_api_provider.rs::build_proxy_api_request_adds_profile_specific_missing_params` | ✅ |
+| `test_proxy_api_provider.py::test_build_proxy_api_request_does_not_add_params_for_unknown_provider` | `crates/bili-proxy/tests/proxy_api_provider.rs::build_proxy_api_request_does_not_add_params_for_unknown_provider` | ✅ |
+| `test_proxy_api_provider.py::test_parse_youdaili_success_response_as_http_proxy` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_youdaili_success_response_as_http_proxy` | ✅ |
+| `test_proxy_api_provider.py::test_parse_youdaili_success_response_as_socks_proxy` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_youdaili_success_response_as_socks_proxy` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_standard_url` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_keeps_auth_from_standard_url` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_host_port_user_pass` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_keeps_auth_from_host_port_user_pass` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_from_object_fields` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_keeps_auth_from_object_fields` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_merges_auth_fields_with_proxy_field` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_merges_auth_fields_with_proxy_field` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_keeps_auth_for_socks5_url` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_keeps_auth_for_socks5_url` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_extracts_plain_lines` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_text_extracts_plain_lines` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_extracts_csv_like_rows` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_text_extracts_csv_like_rows` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_walks_nested_provider_payloads` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_walks_nested_provider_payloads` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_accepts_json_list_root` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_accepts_json_list_root` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_auto_defaults_bare_proxy_to_http` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_auto_defaults_bare_proxy_to_http` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_auto_keeps_explicit_proxy_scheme` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_auto_keeps_explicit_proxy_scheme` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_extracts_more_proxy_fields_and_ttl_metadata` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_extracts_more_proxy_fields_and_ttl_metadata` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_text_accepts_xml_payload` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_text_accepts_xml_payload` | ✅ |
+| `test_proxy_api_provider.py::test_parse_proxy_api_response_detects_provider_failure_codes` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_proxy_api_response_detects_provider_failure_codes` | ✅ |
+| `test_proxy_api_provider.py::test_parse_zdaye_success_code_10001_as_success` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_zdaye_success_code_10001_as_success` | ✅ |
+| `test_proxy_api_provider.py::test_fetch_proxy_api_parses_text_response` | `crates/bili-proxy/tests/proxy_api_provider.rs::fetch_proxy_api_parses_text_response` | ✅ |
+| `test_proxy_api_provider.py::test_fetch_proxy_api_result_can_replace_proxy_manager_pool` | `crates/bili-proxy/tests/proxy_api_provider.rs::fetch_proxy_api_result_can_replace_proxy_manager_pool` | ✅ |
+| `test_proxy_api_provider.py::test_mask_proxy_api_url_redacts_sensitive_query_values` | `crates/bili-proxy/tests/proxy_api_provider.rs::mask_proxy_api_url_redacts_sensitive_query_values` | ✅ |
+| `test_proxy_api_provider.py::test_parse_youdaili_failure_response_raises` | `crates/bili-proxy/tests/proxy_api_provider.rs::parse_youdaili_failure_response_raises` | ✅ |
 | `test_settings_ticket_selection.py::test_submit_ticket_id_resets_stale_selection_values` | — | ⏳ Gradio-state specific: Vue resets selection on every query; account-switch context check not ported |
 | `test_settings_ticket_selection.py::test_submit_ticket_id_keeps_dates_when_account_data_is_unavailable` | — | ⏳ Gradio-state specific: Vue resets selection on every query; account-switch context check not ported |
 | `test_settings_ticket_selection.py::test_has_invalid_index_detects_stale_buyer_selection` | `crates/bili-project/tests/project.rs::project_id_extraction_and_validation_errors (out-of-range ticket/buyer index rejected)` | ✅ |
@@ -184,11 +184,15 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 | `test_time_util.py::test_compute_ntp_sample_returns_fast_primary_without_backup_calls` | `crates/bili-time/tests/time_util.rs::compute_ntp_sample_returns_fast_primary_without_backup_calls` | ✅ |
 | `test_time_util.py::test_compute_bili_time_check_parses_http_date` | `crates/bili-time/tests/time_util.rs::compute_bili_time_check_parses_http_date` | ✅ |
 
-**62/146** Python tests have a Rust equivalent.
+**117/146** Python tests have a Rust equivalent.
 <!-- test-mapping:end -->
 
 ### 新增测试（Python 未覆盖）
 
+- `bili-http/tests/h2_client.rs`：100001 回调、H2 本地协议错误/读取超时一次恢复、抽象 H2 客户端接口、头/cookie 同步与过期值重置、代理池替换、fanout 连接池建立/直连源/百分号编码路径/一轮成功选择/失败优先级。
+- `bili-purchase/tests/buy_refresh_count.rs`、`local_fanout_config.rs`：随机 create 计数复检调度、100001 重置、关闭条件、默认值、fanout 策略配置字段。
+- `bili-proxy/tests/proxy_manager.rs`、`proxy_api_provider.rs`：代理解析/脱敏/冷却/退避/测试格式化、任务代理列表、供应商 URL 构建与响应解析（JSON/XML/文本/认证/失败码）。
+- `bili-project/tests/project_renovation.rs`：新版 mall `items_detail` 归一化与旧接口回退。
 - `bili-purchase/tests/flow_e2e.rs`：完整抢票流程 e2e（成功、重试、token 过期重新准备、100048/100003 终止、412/429/改价、轮次耗尽、defaultBBR、连接失败、购票页闸门放行/超时、停止标志）。
 - `bili-purchase/tests/diagnosis_e2e.rs`：日志诊断回归（900001→100009→80110656 脚本序列、412 突发退避 + Retry-After、无 token 重新准备限速、跨账号共享限速器、预热阶段计时 + 准时开抢、登录失效中止、多账号代理分配）。
 - `bili-purchase/tests/helpers.rs`：ctoken 字节布局、状态模拟、时间解析、格式化、链接校验、购票页错误分支。
@@ -198,9 +202,9 @@ Python 代码原地保留作为参考与当前可用版本；Rust 代码位于 `
 - `bili-http/tests/mock_e2e.rs`：cookie/JSON 发送、412 非 JSON、404、连接失败。
 
 - `bili-project/tests/project.rs`：项目 ID 解析、选择校验错误、完整查询上下文 e2e（运费、展示文案、地址拼接、文件名）。
-- `btb-server/tests/api.rs`：API e2e（扫码登录 → 生成配置 → 抢票成功 + cookie 透传、SSE 回放、校验/错误路径、设置读写与非法值、更新检查、停止任务）。
+- `btb-server/tests/api.rs`：API e2e（扫码登录 → 生成配置 → 抢票成功 + cookie 透传、按选中账号查询活动并创建任务卡片、编辑/重新开始/导出配置/删除任务与校验错误、SSE 回放、校验/错误路径、设置读写与非法值、代理设置读写/归一化/校验、代理 API 获取与脱敏、代理连通性测试、关闭直连且无代理时拒绝启动、更新检查、停止任务）。
 - `bili-http/tests/mock_e2e.rs::repeated_headers_are_collected_once_each`：重复 Set-Cookie 不再重复收集（修复 bug）。
-- `apps/webui` Vitest（18）：日志缓冲去重/上限、级别/格式化/过滤、SSE 订阅、API 客户端编码与错误、时间校验、主题切换、各 Tab 组件。
-- `apps/webui/e2e`（Playwright, Chrome, 4）：主题深色优先与切换持久化；扫码登录 → 查询 → 生成配置 → 开抢 → 支付二维码 → 实时日志；推送设置持久化；更新检查 + 常见问题。浏览器拦截所有非 127.0.0.1 请求并断言为空。
+- `apps/webui` Vitest（35）：日志缓冲去重/上限、级别/格式化/过滤、SSE 订阅、API 客户端编码/错误/代理接口/任务草稿接口、时间校验、主题切换、各 Tab 组件（含任务卡片、添加/编辑弹窗及其草稿缓存与清空、活动下拉按名称与 ID 展示及删除、日志弹窗、代理设置保存/测试/API 获取、历史输入默认填充/筛选/新增/删除）。
+- `apps/webui/e2e`（Playwright, Chrome, 5）：主题深色优先与切换持久化；扫码登录 → 添加任务弹窗选择账号/查询/选票档 → 任务卡片 → 点击卡片实时日志弹窗 → 菜单导出/编辑/重新开始/删除 → 支付二维码；推送设置持久化；更新检查 + 常见问题；多日期活动查询后校验日期下拉并可通过关闭按钮/Esc 关闭任务弹窗。浏览器拦截所有非 127.0.0.1 请求并断言为空。
 
 所有网络测试只访问 `127.0.0.1`（wiremock 随机端口或本地 UDP），不访问任何线上地址。
