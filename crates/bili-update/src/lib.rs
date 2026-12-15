@@ -1,6 +1,9 @@
-//! GitHub release discovery (port of `app_update.py`). Versions follow PEP 440
-//! (via `pep440_rs`) to stay identical to the Python `packaging` semantics.
+//! GitHub release discovery (port of `app_update.py`) plus local self-update
+//! installation. Versions follow PEP 440 (via `pep440_rs`) to stay identical to
+//! the Python `packaging` semantics.
+mod install;
 use bili_http::BiliClient;
+pub use install::*;
 use pep440_rs::Version;
 use serde::Serialize;
 use serde_json::Value;

@@ -188,6 +188,17 @@ BTB_WEB_DIST=apps/webui/dist ./target/release/btb-server
 
 ## 更新与卸载
 
+### 自动更新（本地安装版本）
+
+使用 `install.sh`、发布压缩包或 macOS `.app` 安装的本地版本，可以在 Web UI 的“检查更新”页面选择更新通道并点击“检查”，发现新版本后点击“立即更新”：
+
+1. 服务端按当前系统和架构选择对应的 GitHub Release 安装包并下载到安装目录内的临时目录。
+2. 使用同一发布中的 `SHA256SUMS.txt` 校验安装包 SHA-256，并只解压出程序包内容。
+3. 仅替换安装目录中的程序文件（`btb-server`、`btb`、`web/`、`start.sh`/`start.bat`、`README.md`、`LICENSE`），**不会触碰** `config.json`、`cookies.json`、`cookies.json.bak`、`tasks.json`、`configs/` 或安装目录中的其他文件；即使数据目录与安装目录相同，配置也会保持不变。macOS `.app` 会在替换后自动重新进行本地签名。
+4. 服务会自动以相同监听地址重启加载新版本，页面在检测到新版本后自动刷新。若有任务正在运行或排队，更新会被拒绝，请先停止任务。
+
+自动更新需要当前用户对安装目录具有写入权限，并能访问 GitHub；Docker 容器或源码构建（`cargo run` / 未按发布包布局运行）不支持自动更新，接口会返回提示，请使用手动更新或重新拉取镜像。
+
 ### 手动更新
 
 前往 [GitHub Releases](https://github.com/CDDKL/biliTickerBuy-rs/releases) 下载新版本压缩包，停止旧进程后覆盖解压到新的目录即可。数据文件位于 `BTB_DATA_DIR`（默认当前工作目录）或 Docker 的 `/data`，不会随程序包更新而丢失。

@@ -26,3 +26,6 @@ tower-http = { version = "0.6", features = ["fs"] }
 bili-testkit.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+flate2 = "1"
+tar = "0.4"
+sha2 = "0.10"

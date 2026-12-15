@@ -25,7 +25,7 @@
 
 ## ✨ 项目简介
 
-- **Rust 后端**：Cargo workspace（`crates/`）包含活动/票档查询、扫码登录与多账号管理、准备/下单循环、限速与退避、推送通知、代理池、校时、更新检查等模块。
+- **Rust 后端**：Cargo workspace（`crates/`）包含活动/票档查询、扫码登录与多账号管理、准备/下单循环、限速与退避、推送通知、代理池、校时、更新检查与本地自动更新（Web UI 点击“立即更新”即可下载并替换本地旧版本，保留所有配置并自动重启）等模块。
 - **内置 Web UI**：`apps/webui` 使用 Vue 3 + TypeScript + Nuxt UI（vite-plus 驱动），由 `btb-server` 在本地托管并代理 `/api`。
 - **独立发布**：从 `v0.1.0` 开始由本仓库独立构建和发布 Windows、Linux、macOS 预编译包及 Docker 镜像。
 - **历史与上游**：本项目基于上游 [mikumifa/biliTickerBuy](https://github.com/mikumifa/biliTickerBuy) 进行 Rust 化改造，保留完整的提交历史和原作者贡献。仓库保留 `upstream` 远程用于发现并同步上游的新功能与修复（默认禁止向 `upstream` 推送）。

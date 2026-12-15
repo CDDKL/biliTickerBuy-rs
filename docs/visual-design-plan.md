@@ -56,7 +56,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 日志 (`/log`) | Web | Live task log panel | `.log-panel` monospace styling |
 | 代理设置 (`/proxy`) | Web | Proxy pool configuration | Form section in shared `max-w-6xl` column; includes `clashProxyMaxPorts` and advisory exit-overlap warnings |
 | 推送设置 (`/settings`) | Web | Notification providers | Form section in shared `max-w-6xl` column |
-| 检查更新 (`/update`) | Web | Update check and download info | Links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
+| 检查更新 (`/update`) | Web | Update check, release notes/assets, and one-click local update | “立即更新” downloads/replaces the local installation, keeps configs intact, shows progress/error alerts, waits for the restarted server version and reloads; links to GitHub Releases of `CDDKL/biliTickerBuy-rs` |
 | 常见问题 (`/problems`) | Web | Troubleshooting guidance and issue tracker link | Links to repository issue tracker |
 
 ## Iteration log
@@ -75,4 +75,5 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Header theme toggle reduced to a single icon-only button that switches theme on click |
 | 2026-12-15 | Task log dialog body uses a fixed `60vh` height instead of `max-h`, so it no longer grows or shrinks with log line count |
 | 2026-12-15 | Header tabs no longer wrap; overflowing tabs collapse into a "更多" secondary dropdown menu inside `UHeader` layout |
+| 2026-12-15 | 检查更新 adds one-click local self-update with progress/error alerts and automatic reload after server restart; helper text notes configs/data are preserved |
 | 2026-12-15 | Task card edit and start/stop buttons moved onto the card; info slimmed to activity name (truncated), ticket tier, buyer, account and request interval |

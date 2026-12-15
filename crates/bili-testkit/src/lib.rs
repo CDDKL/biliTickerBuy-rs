@@ -16,6 +16,10 @@ impl MockResponse {
     pub fn text(status: u16, body: impl Into<String>) -> Self {
         Self(ResponseTemplate::new(status).set_body_raw(body.into(), "text/html; charset=utf-8"))
     }
+    /// Returns a raw binary response with the given content type.
+    pub fn bytes(content_type: &str, body: impl Into<Vec<u8>>) -> Self {
+        Self(ResponseTemplate::new(200).set_body_raw(body.into(), content_type))
+    }
     pub fn status(status: u16) -> Self {
         Self(ResponseTemplate::new(status))
     }

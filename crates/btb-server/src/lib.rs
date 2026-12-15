@@ -20,10 +20,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path as StdPath, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{broadcast, Mutex as AsyncMutex};
+use tokio::sync::{broadcast, Mutex as AsyncMutex, Notify};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
@@ -37,6 +38,10 @@ pub struct ServerConfig {
     pub endpoints: Endpoints,
     pub notify_endpoints: NotifyEndpoints,
     pub releases_url: String,
+    /// Installation directory used for self-update; `None` detects from the executable.
+    pub update_install_dir: Option<PathBuf>,
+    /// Whether the server restarts itself after replacing installation files.
+    pub update_restart: bool,
     /// Empty = skip NTP (offline tests).
     pub ntp_servers: Vec<String>,
     /// Explicit Clash config path override; `None` uses env/platform discovery.
@@ -54,6 +59,8 @@ impl ServerConfig {
             endpoints: Endpoints::all(base),
             notify_endpoints: NotifyEndpoints::all(base),
             releases_url: format!("{}/repos/releases", base.trim_end_matches('/')),
+            update_install_dir: None,
+            update_restart: false,
             ntp_servers: vec![],
             clash_config_override: Some(missing_clash),
             clash_binary_override: None,
@@ -74,6 +81,8 @@ impl ServerConfig {
                 .unwrap_or_default(),
             releases_url: get("BTB_RELEASES_URL")
                 .unwrap_or_else(|| bili_update::GITHUB_RELEASES_API.into()),
+            update_install_dir: None,
+            update_restart: true,
             ntp_servers: match get("BTB_NTP_SERVERS").as_deref() {
                 Some("none") => vec![],
                 Some(v) => v
@@ -209,6 +218,29 @@ pub struct Inner {
     clash: ClashManager,
     /// Serializes Clash node allocation so concurrent tasks pick distinct least-used nodes.
     clash_assign: AsyncMutex<()>,
+    /// Actual bound listen address recorded by `main` for self-update restarts.
+    listen_addr: Mutex<Option<String>>,
+    /// Wakes the graceful-shutdown future after a self-update replaces the install.
+    shutdown: Notify,
+    /// Serializes self-update requests so only one download/swap runs at a time.
+    apply_update: AsyncMutex<()>,
+    /// Set while a self-update is downloading or swapping files to block new task starts.
+    update_in_progress: AtomicBool,
+}
+
+/// Clears the update-in-progress flag when a self-update request finishes or fails.
+struct UpdateFlagGuard {
+    state: AppState,
+}
+
+impl Drop for UpdateFlagGuard {
+    /// Resets the update flag so tasks can start again.
+    fn drop(&mut self) {
+        self.state
+            .0
+            .update_in_progress
+            .store(false, Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone)]
@@ -244,8 +276,24 @@ impl AppState {
             time: Mutex::new(time),
             clash,
             clash_assign: AsyncMutex::new(()),
+            listen_addr: Mutex::new(None),
+            shutdown: Notify::new(),
+            apply_update: AsyncMutex::new(()),
+            update_in_progress: AtomicBool::new(false),
             cfg,
         })))
+    }
+    /// Records the actual bound listen address for self-update restarts.
+    pub fn set_listen_addr(&self, addr: String) {
+        *self.0.listen_addr.lock().unwrap() = Some(addr);
+    }
+    /// Waits until a self-update asks this server process to shut down.
+    pub async fn wait_shutdown(&self) {
+        self.0.shutdown.notified().await;
+    }
+    /// Signals the graceful-shutdown future to stop serving requests.
+    fn request_shutdown(&self) {
+        self.0.shutdown.notify_one();
     }
     fn client(&self) -> BiliClient {
         let c = BiliClient::new(self.0.cfg.endpoints.clone());
@@ -331,6 +379,7 @@ pub fn router(state: AppState) -> Router {
         .route("/proxy/test", post(proxy_test))
         .route("/proxy/fetch", post(proxy_fetch))
         .route("/update", get(check_update))
+        .route("/update/apply", post(apply_update))
         .route("/time", get(time_state))
         .route("/time/sync", post(time_sync))
         .route(
@@ -1227,6 +1276,17 @@ fn spawn_task_runs(
     }
 }
 
+/// Returns an error when a self-update is in progress and tasks cannot be started.
+fn ensure_not_updating(s: &AppState) -> Result<(), ApiError> {
+    if s.0.update_in_progress.load(Ordering::SeqCst) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "正在进行本地更新，请等待更新完成后再启动任务。".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Creates a persisted task from the add/edit modal draft, writes its config, and starts it.
 async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
     validate_start_time(&b.time_start)?;
@@ -1326,6 +1386,7 @@ async fn create_draft_task(s: AppState, b: StartBody) -> ApiResult {
 
 /// Legacy batch start from saved config filenames; also persists each task card.
 async fn start_tasks(State(s): State<AppState>, Json(b): Json<StartBody>) -> ApiResult {
+    ensure_not_updating(&s)?;
     if b.is_draft() {
         return create_draft_task(s, b).await;
     }
@@ -1493,6 +1554,7 @@ async fn update_task(
 
 /// Starts an existing saved task again with its stored config and parameters.
 async fn start_task(State(s): State<AppState>, Path(id): Path<u64>) -> ApiResult {
+    ensure_not_updating(&s)?;
     let existing = s
         .0
         .tasks
@@ -2227,6 +2289,174 @@ async fn check_update(State(s): State<AppState>, Query(q): Query<UpdateQuery>) -
         ))
     })
     .await
+}
+
+#[derive(Deserialize, Default)]
+struct ApplyUpdateBody {
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+/// Returns true when any saved task is running or queued.
+fn has_active_tasks(s: &AppState) -> bool {
+    let tasks = s.0.tasks.lock().unwrap();
+    tasks.values().any(|t| {
+        matches!(t.status.as_str(), "running" | "queued")
+            || t.running
+                .as_ref()
+                .map(|flag| flag.load(Ordering::SeqCst))
+                .unwrap_or(false)
+    })
+}
+
+/// Resolves the installation layout targeted by the self-update endpoint.
+fn resolve_update_layout(cfg: &ServerConfig) -> Result<bili_update::InstallLayout, String> {
+    match &cfg.update_install_dir {
+        Some(dir) => bili_update::detect_layout_in_dir(dir),
+        None => {
+            let exe = std::env::current_exe().map_err(|e| format!("无法定位当前程序路径：{e}"))?;
+            bili_update::detect_layout_for_exe(&exe)
+        }
+    }
+}
+
+/// Converts a path to an absolute path without requiring it to exist.
+fn absolute_path(path: &StdPath) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Spawns the newly installed server binary with `--restart` and compatible env.
+fn spawn_restart(
+    layout: &bili_update::InstallLayout,
+    cfg: &ServerConfig,
+    listen_addr: &str,
+) -> Result<u32, String> {
+    let mut cmd = Command::new(&layout.exe_path);
+    cmd.arg("--restart");
+    cmd.stdin(Stdio::null());
+    if let Ok(cwd) = std::env::current_dir() {
+        cmd.current_dir(cwd);
+    }
+    cmd.env("BTB_BIND", listen_addr);
+    cmd.env("BTB_DATA_DIR", absolute_path(&cfg.data_dir));
+    if let Some(web) = &cfg.web_dist {
+        cmd.env("BTB_WEB_DIST", absolute_path(web));
+    }
+    let mut pid_file: Option<PathBuf> = None;
+    if layout.kind == bili_update::InstallKind::MacApp {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            let log_dir = home.join("Library/Logs/biliTickerBuy");
+            let _ = std::fs::create_dir_all(&log_dir);
+            let log = log_dir.join("server.log");
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+            {
+                if let Ok(stdout) = file.try_clone() {
+                    cmd.stdout(Stdio::from(stdout));
+                }
+                if let Ok(stderr) = file.try_clone() {
+                    cmd.stderr(Stdio::from(stderr));
+                }
+            }
+            pid_file = Some(log_dir.join("server.pid"));
+        }
+    } else {
+        cmd.stdout(Stdio::inherit());
+        cmd.stderr(Stdio::inherit());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    drop(child);
+    if let Some(pid_file) = pid_file {
+        let _ = std::fs::write(pid_file, format!("{pid}\n"));
+    }
+    Ok(pid)
+}
+
+/// Downloads and installs the selected release over the local installation, then restarts.
+async fn apply_update(State(s): State<AppState>, Json(body): Json<ApplyUpdateBody>) -> ApiResult {
+    let _apply_guard =
+        s.0.apply_update
+            .try_lock()
+            .map_err(|_| ApiError(StatusCode::CONFLICT, "更新正在进行中，请稍候。".into()))?;
+    s.0.update_in_progress.store(true, Ordering::SeqCst);
+    let _flag_guard = UpdateFlagGuard { state: s.clone() };
+    if has_active_tasks(&s) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "有任务正在运行，请先停止所有运行中的任务后再更新。".into(),
+        ));
+    }
+    let channel = if body.channel.as_deref() == Some("prerelease") {
+        bili_update::Channel::Prerelease
+    } else {
+        bili_update::Channel::Stable
+    };
+    let layout = resolve_update_layout(&s.0.cfg).map_err(bad)?;
+    let platform = bili_update::Platform::current().map_err(bad)?;
+    let releases_url = s.0.cfg.releases_url.clone();
+    let endpoints = s.0.cfg.endpoints.clone();
+    let current = VERSION;
+    let user_agent = format!("biliTickerBuy/{current}");
+    let layout_for_apply = layout.clone();
+    let outcome = blocking(move || -> Result<bili_update::ApplyOutcome, ApiError> {
+        let release =
+            bili_update::fetch_update(&BiliClient::new(endpoints), &releases_url, current, channel)
+                .map_err(upstream)?
+                .ok_or_else(|| bad(format!("当前已是最新版本（{current}）。")))?;
+        bili_update::apply_release(&layout_for_apply, &release, platform, &user_agent).map_err(bad)
+    })
+    .await?;
+    let mut restarting = false;
+    if s.0.cfg.update_restart {
+        let listen_addr = s.0.listen_addr.lock().unwrap().clone().ok_or_else(|| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "程序文件已更新，但无法确定当前监听地址，请手动重新启动 biliTickerBuy。".into(),
+            )
+        })?;
+        spawn_restart(&layout, &s.0.cfg, &listen_addr).map_err(|e| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("程序文件已更新，但自动重启失败：{e}。请手动重新启动 biliTickerBuy。"),
+            )
+        })?;
+        let state = s.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            state.request_shutdown();
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            std::process::exit(0);
+        });
+        restarting = true;
+    }
+    let message = if restarting {
+        format!("已更新到 {}，服务正在重启…", outcome.tag_name)
+    } else {
+        format!("已更新到 {}", outcome.tag_name)
+    };
+    Ok(Json(json!({
+        "ok": true,
+        "current": VERSION,
+        "version": outcome.version,
+        "tag_name": outcome.tag_name,
+        "replaced": outcome.replaced,
+        "restarting": restarting,
+        "message": message,
+    })))
 }
 
 // ---------------- time ----------------

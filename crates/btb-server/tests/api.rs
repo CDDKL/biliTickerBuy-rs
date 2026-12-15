@@ -824,3 +824,173 @@ fn saved_tasks_survive_server_restart() {
         .unwrap()
         .contains("Day1 - VIP"));
 }
+
+/// Builds a `.tar.gz` release archive with a top-level package directory.
+fn make_release_tar_gz(tag: &str, platform_key: &str) -> Vec<u8> {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    let root = format!("biliTickerBuy-{tag}-{platform_key}");
+    let entries: Vec<(String, &[u8])> = vec![
+        (format!("{root}/btb-server"), b"new-server"),
+        (format!("{root}/btb"), b"new-btb"),
+        (format!("{root}/web/index.html"), b"new-index"),
+        (format!("{root}/web/assets/app.js"), b"new-js"),
+        (format!("{root}/start.sh"), b"new-start"),
+        (format!("{root}/README.md"), b"new-readme"),
+    ];
+    let encoder = GzEncoder::new(Vec::new(), Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    for (path, data) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, path, data).unwrap();
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+/// Computes the lowercase hex SHA-256 digest of bytes.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut out = String::new();
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Writes an old package-layout install with user config files beside the program.
+fn make_install_dir(name: &str) -> std::path::PathBuf {
+    let dir = data_dir(name);
+    std::fs::create_dir_all(dir.join("web/assets")).unwrap();
+    std::fs::create_dir_all(dir.join("configs")).unwrap();
+    std::fs::write(dir.join("btb-server"), "old-server").unwrap();
+    std::fs::write(dir.join("btb"), "old-btb").unwrap();
+    std::fs::write(dir.join("web/index.html"), "old-index").unwrap();
+    std::fs::write(dir.join("web/assets/app.js"), "old-js").unwrap();
+    std::fs::write(dir.join("start.sh"), "old-start").unwrap();
+    std::fs::write(dir.join("README.md"), "old-readme").unwrap();
+    std::fs::write(
+        dir.join("config.json"),
+        "{\"_default\":{\"1\":{\"key\":\"barkToken\",\"value\":\"KEEP\"}}}",
+    )
+    .unwrap();
+    std::fs::write(dir.join("cookies.json"), "{\"_default\":{}}").unwrap();
+    std::fs::write(dir.join("tasks.json"), "[]").unwrap();
+    std::fs::write(dir.join("configs/task.json"), "CONFIG").unwrap();
+    dir
+}
+
+#[test]
+fn update_apply_replaces_program_and_keeps_configs() {
+    let platform = bili_update::Platform::current().unwrap();
+    if platform == bili_update::Platform::WindowsX86_64 {
+        return;
+    }
+    let archive = make_release_tar_gz("v9.0.0", platform.key());
+    let asset_name = platform.asset_name("v9.0.0");
+    let s = MockServer::start();
+    let install = make_install_dir("update-apply");
+    let release = json!([{
+        "tag_name": "v9.0.0",
+        "name": "v9.0.0",
+        "html_url": "https://example.test/v9.0.0",
+        "body": "notes",
+        "prerelease": false,
+        "draft": false,
+        "published_at": "",
+        "assets": [
+            {
+                "name": asset_name,
+                "browser_download_url": format!("{}/update-asset", s.url()),
+                "size": archive.len()
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "browser_download_url": format!("{}/update-sums", s.url()),
+                "size": 1
+            }
+        ]
+    }]);
+    s.mock("GET", "/update-releases", vec![MockResponse::json(release)]);
+    s.mock(
+        "GET",
+        "/update-asset",
+        vec![MockResponse::bytes(
+            "application/octet-stream",
+            archive.clone(),
+        )],
+    );
+    let sums = format!("{}  {asset_name}\n", sha256_hex(&archive));
+    s.mock("GET", "/update-sums", vec![MockResponse::text(200, sums)]);
+    let mut cfg = ServerConfig::offline(s.url(), install.clone());
+    cfg.releases_url = format!("{}/update-releases", s.url());
+    cfg.update_install_dir = Some(install.clone());
+    cfg.update_restart = false;
+    let state = AppState::new(cfg).unwrap();
+    let config_before = std::fs::read_to_string(install.join("config.json")).unwrap();
+    let cookies_before = std::fs::read_to_string(install.join("cookies.json")).unwrap();
+    let api = Api {
+        app: router(state),
+        rt: tokio::runtime::Runtime::new().unwrap(),
+    };
+    let (st, body) = api.call(
+        "POST",
+        "/api/update/apply",
+        Some(json!({"channel": "stable"})),
+    );
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["tag_name"], "v9.0.0", "{body}");
+    assert_eq!(body["version"], "9.0.0", "{body}");
+    assert_eq!(body["restarting"], false, "{body}");
+    assert_eq!(
+        std::fs::read_to_string(install.join("btb-server")).unwrap(),
+        "new-server"
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("btb")).unwrap(),
+        "new-btb"
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("web/index.html")).unwrap(),
+        "new-index"
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("start.sh")).unwrap(),
+        "new-start"
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("config.json")).unwrap(),
+        config_before
+    );
+    assert!(config_before.contains("KEEP"));
+    assert_eq!(
+        std::fs::read_to_string(install.join("cookies.json")).unwrap(),
+        cookies_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("tasks.json")).unwrap(),
+        "[]"
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("configs/task.json")).unwrap(),
+        "CONFIG"
+    );
+}
+
+#[test]
+fn update_apply_rejects_unsupported_layout() {
+    let (_s, api) = setup("update-unsupported");
+    let (st, body) = api.call(
+        "POST",
+        "/api/update/apply",
+        Some(json!({"channel": "stable"})),
+    );
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("不支持自动更新"),
+        "{body}"
+    );
+}

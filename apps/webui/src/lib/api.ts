@@ -189,6 +189,15 @@ export interface ReleaseInfo {
   published_at: string;
   assets: { name: string; browser_download_url: string; size: number }[];
 }
+export interface ApplyUpdateResult {
+  ok: boolean;
+  current: string;
+  version: string;
+  tag_name: string;
+  replaced: string[];
+  restarting: boolean;
+  message: string;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -263,6 +272,8 @@ export function createApi(base = "", fetchImpl: Fetch = (...a) => fetch(...a)) {
       req<ProxyFetchResponse>("POST", "/proxy/fetch", { api_url, protocol, count }),
     update: (channel: "stable" | "prerelease") =>
       req<{ current: string; update: ReleaseInfo | null }>("GET", `/update?channel=${channel}`),
+    applyUpdate: (channel: "stable" | "prerelease") =>
+      req<ApplyUpdateResult>("POST", "/update/apply", { channel }),
     time: () => req<{ timeoffset: number; source: string }>("GET", "/time"),
     syncTime: () => req<{ timeoffset: number; source: string }>("POST", "/time/sync"),
     errcode: (code: number) => req<{ code: number; message: string }>("GET", `/errcode/${code}`),

@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   time: vi.fn(),
   syncTime: vi.fn(),
   update: vi.fn(),
+  applyUpdate: vi.fn(),
+  health: vi.fn(),
 }));
 const logMocks = vi.hoisted(() => ({ subscribeLogs: vi.fn(() => () => {}) }));
 vi.mock("../lib/api.ts", async (orig) => ({ ...(await orig<object>()), api: mocks }));
@@ -1066,5 +1068,43 @@ describe("UpdateTab", () => {
     await w.get('[data-testid="check-update"]').trigger("click");
     await flushPromises();
     expect(w.get('[data-testid="update-result"]').text()).toContain("v9.0.0");
+  });
+
+  it("applies a new release and surfaces errors", async () => {
+    mocks.update.mockResolvedValue({
+      current: "0.1.0",
+      update: {
+        version: "9.0.0",
+        tag_name: "v9.0.0",
+        name: "v9.0.0",
+        html_url: "u",
+        body: "notes",
+        prerelease: false,
+        published_at: "",
+        assets: [],
+      },
+    });
+    mocks.applyUpdate.mockResolvedValueOnce({
+      ok: true,
+      current: "0.1.0",
+      version: "9.0.0",
+      tag_name: "v9.0.0",
+      replaced: ["btb-server", "web"],
+      restarting: false,
+      message: "已更新到 v9.0.0",
+    });
+    const w = mountView(UpdateTab);
+    await w.get('[data-testid="check-update"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="apply-update"]').trigger("click");
+    await flushPromises();
+    expect(mocks.applyUpdate).toHaveBeenCalledWith("stable");
+    expect(w.get('[data-testid="apply-update-message"]').text()).toContain("已更新到 v9.0.0");
+    mocks.applyUpdate.mockRejectedValueOnce(
+      new Error("有任务正在运行，请先停止所有运行中的任务后再更新。"),
+    );
+    await w.get('[data-testid="apply-update"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="apply-update-error"]').text()).toContain("有任务正在运行");
   });
 });

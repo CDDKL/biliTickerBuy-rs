@@ -1,5 +1,6 @@
 //! `btb-server`: serve the Web UI + local API. Binds 127.0.0.1 unless `BTB_BIND` says otherwise.
 use std::path::PathBuf;
+use std::time::Duration;
 use tokio::net::TcpListener;
 
 /// Default listen address before probing for a free port.
@@ -37,6 +38,28 @@ async fn bind_with_fallback(host: &str, base_port: u16) -> std::io::Result<TcpLi
     ))
 }
 
+/// Waits for the previous server process to release `host:port`, then binds it.
+async fn bind_when_free(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> std::io::Result<TcpListener> {
+    let addr = format!("{host}:{port}");
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        match TcpListener::bind(&addr).await {
+            Ok(listener) => return Ok(listener),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// Locates the bundled Web UI directory when `BTB_WEB_DIST` was not set.
 /// Returns the first candidate containing `index.html`, checking `./web` next to
 /// the executable and `./apps/webui/dist` under the current working directory.
@@ -53,9 +76,10 @@ fn bundled_web_dist() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.join("index.html").is_file())
 }
 
-/// Starts the local axum server with graceful Ctrl-C shutdown.
+/// Starts the local axum server with graceful Ctrl-C and self-update shutdown.
 #[tokio::main]
 async fn main() {
+    let restart = std::env::args().any(|arg| arg == "--restart");
     let mut cfg = btb_server::ServerConfig::from_env();
     if cfg.web_dist.is_none() {
         cfg.web_dist = bundled_web_dist();
@@ -64,17 +88,29 @@ async fn main() {
     let (host, base_port) = parse_bind(&bind).unwrap_or_else(|| {
         panic!("invalid BTB_BIND value `{bind}`; expected host:port such as 127.0.0.1:7860")
     });
-    let app = btb_server::router(btb_server::AppState::new(cfg).expect("open data dir"));
-    let listener = bind_with_fallback(&host, base_port)
-        .await
-        .unwrap_or_else(|e| panic!("bind {host}:{base_port}: {e}"));
+    let state = btb_server::AppState::new(cfg).expect("open data dir");
+    let app = btb_server::router(state.clone());
+    let listener = if restart {
+        bind_when_free(&host, base_port, Duration::from_secs(20))
+            .await
+            .unwrap_or_else(|e| panic!("bind {host}:{base_port} after restart: {e}"))
+    } else {
+        bind_with_fallback(&host, base_port)
+            .await
+            .unwrap_or_else(|e| panic!("bind {host}:{base_port}: {e}"))
+    };
+    state.set_listen_addr(listener.local_addr().unwrap().to_string());
     println!(
         "btb-server listening on http://{}",
         listener.local_addr().unwrap()
     );
+    let shutdown_state = state;
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = shutdown_state.wait_shutdown() => {}
+            }
         })
         .await
         .unwrap();
