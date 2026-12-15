@@ -820,6 +820,13 @@ fn task_card(t: &TaskEntry) -> Value {
     serde_json::to_value(t).unwrap()
 }
 
+/// Returns whether `flag` is still the active run flag stored for `t`.
+fn is_active_run(t: &TaskEntry, flag: &Arc<AtomicBool>) -> bool {
+    t.running
+        .as_ref()
+        .is_some_and(|stored| Arc::ptr_eq(stored, flag))
+}
+
 /// Inserts a new task entry into the task map and returns it with its stop flag.
 fn register_task_entry(
     s: &AppState,
@@ -945,20 +952,33 @@ fn spawn_task_runs(
                 let Some((id, name, cfg, running)) = next else {
                     return;
                 };
-                if !running.load(Ordering::SeqCst) {
-                    if let Some(t) = st.0.tasks.lock().unwrap().get_mut(&id) {
-                        t.status = "stopped".into();
-                        t.result = Some(json!({"message": "已停止"}));
+                let outcome = {
+                    let mut tasks = st.0.tasks.lock().unwrap();
+                    match tasks.get_mut(&id) {
+                        Some(t) if is_active_run(t, &running) => {
+                            if running.load(Ordering::SeqCst) {
+                                t.status = "running".into();
+                                Some(true)
+                            } else {
+                                t.status = "stopped".into();
+                                t.result = Some(json!({"message": "已停止"}));
+                                Some(false)
+                            }
+                        }
+                        _ => None,
                     }
-                    let _ = persist_tasks(&st);
-                    st.emit(
-                        Some(id),
-                        json!({"kind": "task_end", "status": "stopped", "message": "任务结束：stopped"}),
-                    );
-                    continue;
-                }
-                if let Some(t) = st.0.tasks.lock().unwrap().get_mut(&id) {
-                    t.status = "running".into();
+                };
+                match outcome {
+                    None => continue,
+                    Some(false) => {
+                        let _ = persist_tasks(&st);
+                        st.emit(
+                            Some(id),
+                            json!({"kind": "task_end", "status": "stopped", "message": "任务结束：stopped"}),
+                        );
+                        continue;
+                    }
+                    Some(true) => {}
                 }
                 let mut worker_opts = opts.clone();
                 worker_opts.limiter = Some(limiter.clone());
@@ -1116,7 +1136,7 @@ async fn start_tasks(State(s): State<AppState>, Json(b): Json<StartBody>) -> Api
     Ok(Json(json!({"task_ids": ids})))
 }
 
-/// Updates a stopped task: regenerates its config and resets it to idle.
+/// Updates a saved task: stops any active run, regenerates its config and resets it to idle.
 async fn update_task(
     State(s): State<AppState>,
     Path(id): Path<u64>,
@@ -1130,9 +1150,6 @@ async fn update_task(
         .get(&id)
         .cloned()
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
-    if existing.status == "running" || existing.status == "queued" {
-        return Err(bad("任务正在运行，请先停止任务"));
-    }
     validate_start_time(&b.time_start)?;
     let selection = b
         .selection()
@@ -1218,9 +1235,11 @@ async fn update_task(
         t.max_rounds = params.max_rounds;
         t.notify = params.notify;
         t.prearm = params.prearm;
+        if let Some(old) = t.running.take() {
+            old.store(false, Ordering::SeqCst);
+        }
         t.status = "idle".into();
         t.result = None;
-        t.running = None;
         t.updated_at = now_ms();
         t.clone()
     };
@@ -1332,12 +1351,23 @@ fn run_task(
         Some(id),
         json!({"kind": "log", "message": format!("开始任务：{name}")}),
     );
+    let run_flag = running.clone();
     let client = match build_task_client(&s, &settings, &proxies) {
         Ok(client) => client,
         Err(e) => {
-            if let Some(t) = s.0.tasks.lock().unwrap().get_mut(&id) {
-                t.status = "failed".into();
-                t.result = Some(json!({"message": e}));
+            let current = {
+                let mut tasks = s.0.tasks.lock().unwrap();
+                match tasks.get_mut(&id) {
+                    Some(t) if is_active_run(t, &run_flag) => {
+                        t.status = "failed".into();
+                        t.result = Some(json!({"message": e}));
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if !current {
+                return;
             }
             let _ = persist_tasks(&s);
             s.emit(
@@ -1392,9 +1422,19 @@ fn run_task(
         Ok(BuyOutcome::RoundsExhausted) => ("failed", json!({"message": "重试轮次已用完"})),
         Err(e) => ("failed", json!({"message": e})),
     };
-    if let Some(t) = s.0.tasks.lock().unwrap().get_mut(&id) {
-        t.status = status.into();
-        t.result = Some(summary.clone());
+    let current = {
+        let mut tasks = s.0.tasks.lock().unwrap();
+        match tasks.get_mut(&id) {
+            Some(t) if is_active_run(t, &run_flag) => {
+                t.status = status.into();
+                t.result = Some(summary.clone());
+                true
+            }
+            _ => false,
+        }
+    };
+    if !current {
+        return;
     }
     let _ = persist_tasks(&s);
     s.emit(Some(id), json!({"kind": "task_end", "status": status, "result": summary, "message": format!("任务结束：{status}")}));

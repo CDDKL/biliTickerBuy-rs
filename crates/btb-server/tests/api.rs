@@ -599,6 +599,73 @@ fn draft_task_selects_account_edits_exports_and_deletes() {
 }
 
 #[test]
+fn update_running_task_stops_old_run_and_can_restart() {
+    let (s, api) = setup("update-running");
+    s.mock(
+        "POST",
+        "/api/ticket/order/createV2",
+        vec![MockResponse::json(json!({"errno": 100009, "msg": ""}))],
+    );
+    api.call(
+        "POST",
+        "/api/auth/cookies",
+        Some(json!({"cookies": "SESSDATA=sess; bili_jct=csrf"})),
+    );
+    api.call("GET", "/api/project?input=77&uid=10001", None);
+    let draft = json!({
+        "account_uid": "10001",
+        "project_input": "77",
+        "project_id": 77,
+        "ticket_index": 0,
+        "buyer_indices": [0],
+        "address_index": 0,
+        "buyer": "张三",
+        "tel": "1",
+        "time_start": "",
+        "interval_ms": 20,
+        "retry_limit": 100,
+        "prearm": false,
+        "notify": false
+    });
+    let created = api.call("POST", "/api/tasks", Some(draft.clone())).1;
+    let id = created["task_ids"][0].as_u64().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    let status = api.call("GET", "/api/tasks", None).1[0]["status"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(status == "running" || status == "queued", "{status}");
+
+    let mut edited = draft.clone();
+    edited["buyer"] = json!("李四");
+    edited["interval_ms"] = json!(150);
+    let (st, updated) = api.call("PUT", &format!("/api/tasks/{id}"), Some(edited.clone()));
+    assert_eq!(st, StatusCode::OK, "{updated}");
+    assert_eq!(updated["status"], "idle");
+    assert_eq!(updated["buyer"], "李四");
+    assert_eq!(updated["interval_ms"], 150);
+
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(api.call("GET", "/api/tasks", None).1[0]["status"], "idle");
+
+    let (st, started) = api.call("POST", &format!("/api/tasks/{id}/start"), None);
+    assert_eq!(st, StatusCode::OK, "{started}");
+    assert_eq!(started["status"], "running");
+    api.call("POST", &format!("/api/tasks/{id}/stop"), None);
+    for _ in 0..100 {
+        let current = api.call("GET", "/api/tasks", None).1[0]["status"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if current != "running" && current != "queued" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(api.call("GET", "/api/tasks", None).1[0]["status"], "stopped");
+}
+
+#[test]
 fn draft_task_validates_selection_and_start_time() {
     let (_s, api) = setup("draft-errors");
     api.call(

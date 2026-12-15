@@ -29,6 +29,7 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 - One job per tab/section: 抢票任务, 日志, 代理设置, 推送设置, 检查更新, 常见问题.
 - Task list uses responsive cards; the empty state centers the add-task button (icon + label) with the line "还没有任务，请添加" below it. When non-empty, the add-task button sits at the end of the list.
 - Dialogs (add task, account list, add account, task logs, activity picker) use Nuxt UI modal components, with history dropdowns for cached phone numbers, addresses, and activity links.
+- The edit-task dialog is available for queued/running tasks too; it shows a warning that saving stops the current run, and the footer offers a secondary "保存修改" action plus a primary "保存并运行" action that restarts the task with the saved settings.
 
 ## Motion
 
@@ -51,3 +52,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | Date | Change |
 | --- | --- |
 | 2026-12-15 | Initial plan filled in from the existing Vue 3 / Nuxt UI v4 Web UI |
+| 2026-12-15 | Task edit dialog supports active tasks and adds a primary "保存并运行" footer action |

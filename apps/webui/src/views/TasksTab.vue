@@ -154,22 +154,21 @@ function openAdd() {
   editor.value = { key: Date.now(), mode: "add" };
 }
 
-/** Opens the task dialog prefilled for editing (blocked while the task is active). */
+/** Opens the task dialog prefilled for editing; active tasks are editable and restart on save-and-run. */
 function openEdit(task: TaskInfo) {
-  if (isActive(task)) {
-    error.value = "任务运行中，请先停止任务后再编辑";
-    notice.value = "";
-    return;
-  }
   editor.value = { key: Date.now(), mode: "edit", task };
 }
 
 /** Applies a saved task from the add/edit dialog and refreshes the list. */
-const onSaved = (task: TaskInfo) => {
+const onSaved = (task: TaskInfo, ran = false) => {
   const wasEdit = editor.value?.mode === "edit";
   editor.value = null;
   refresh().then(() => {
-    notice.value = wasEdit ? "任务已更新" : `任务已添加：${task.project_name || task.name}`;
+    notice.value = wasEdit
+      ? ran
+        ? "任务已更新并开始运行"
+        : "任务已更新"
+      : `任务已添加：${task.project_name || task.name}`;
   });
 };
 
@@ -190,7 +189,6 @@ function taskMenuItems(task: TaskInfo): DropdownMenuItem[] {
       label: "编辑",
       icon: "i-lucide-pencil",
       testId: "edit-task",
-      disabled: isActive(task),
       onSelect: () => openEdit(task),
     },
     isActive(task)

@@ -40,7 +40,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
-  saved: [task: TaskInfo];
+  saved: [task: TaskInfo, ran?: boolean];
 }>();
 
 const projectHistory = useProjectHistory();
@@ -119,8 +119,16 @@ const maxRounds = ref(
 const prearm = ref(props.task?.prearm ?? restoredDraft?.prearm ?? true);
 const notify = ref(props.task?.notify ?? restoredDraft?.notify ?? true);
 const loading = ref(false);
-const saving = ref(false);
+const saving = ref<"" | "save" | "run">("");
+/** Whether a save or save-and-run action is currently in flight. */
+const busy = computed(() => saving.value !== "");
 const error = ref("");
+
+/** Whether the task being edited is currently queued or running on the server. */
+const editingActive = computed(
+  () =>
+    props.mode === "edit" && (props.task?.status === "running" || props.task?.status === "queued"),
+);
 
 /** Snapshot of add-task form values kept in sync with the cached draft. */
 const draftSnapshot = computed<TaskDraftCache>(() => ({
@@ -277,7 +285,7 @@ const retryLimitError = computed(() => {
 });
 const canSubmit = computed(
   () =>
-    !saving.value &&
+    !busy.value &&
     !loading.value &&
     !!accountUid.value &&
     !!ctx.value &&
@@ -470,12 +478,12 @@ function fillNow() {
   timeStart.value = beijingNow(10);
 }
 
-/** Submits the draft to create or update the task. */
-const submit = () =>
+/** Submits the draft to create or update the task; edit mode optionally starts it after saving. */
+const submit = (runAfterSave = false) =>
   run(async () => {
     if (!ctx.value || ticketIndex.value == null) throw new Error("请先查询活动并选择票档");
     if (!canSubmit.value) throw new Error("请完整填写任务信息");
-    saving.value = true;
+    saving.value = runAfterSave ? "run" : "save";
     try {
       const draft: TaskDraft = {
         account_uid: accountUid.value,
@@ -496,18 +504,21 @@ const submit = () =>
       if (maxRounds.value != null && String(maxRounds.value).trim() !== "") {
         draft.max_rounds = Number(maxRounds.value);
       }
-      const saved =
-        props.mode === "edit" && props.task
-          ? await api.updateTask(props.task.id, draft)
-          : (await api.createTask(draft)).task;
+      let saved: TaskInfo;
+      if (props.mode === "edit" && props.task) {
+        saved = await api.updateTask(props.task.id, draft);
+        if (runAfterSave) saved = await api.startTask(props.task.id);
+      } else {
+        saved = (await api.createTask(draft)).task;
+      }
       buyerHistory.add(buyer.value);
       telHistory.add(tel.value);
       const selectedAddress = ctx.value.addresses[addressIndex.value];
       if (selectedAddress) addressHistory.add(formatAddress(selectedAddress));
       if (props.mode === "add") resetAddDraft();
-      emit("saved", saved);
+      emit("saved", saved, runAfterSave);
     } finally {
-      saving.value = false;
+      saving.value = "";
     }
   });
 
@@ -551,6 +562,15 @@ onBeforeUnmount(() => {
           icon="i-lucide-circle-alert"
           :title="error"
           role="alert"
+        />
+        <UAlert
+          v-if="editingActive"
+          color="warning"
+          variant="soft"
+          icon="i-lucide-triangle-alert"
+          title="任务正在运行"
+          description="保存修改会停止当前运行；点击“保存并运行”将按新配置立即重新开始。"
+          data-testid="edit-running-alert"
         />
         <UAlert
           v-if="!accounts.length"
@@ -802,7 +822,7 @@ onBeforeUnmount(() => {
           variant="ghost"
           icon="i-lucide-eraser"
           label="清空"
-          :disabled="loading || saving"
+          :disabled="loading || busy"
           data-testid="task-clear"
           @click="resetAddDraft"
         />
@@ -815,14 +835,26 @@ onBeforeUnmount(() => {
             @click="emit('close')"
           />
           <UButton
-            color="primary"
+            :color="mode === 'edit' ? 'neutral' : 'primary'"
+            :variant="mode === 'edit' ? 'outline' : 'solid'"
             icon="i-lucide-check"
-            :loading="saving"
+            :loading="saving === 'save'"
             :disabled="!canSubmit"
             data-testid="task-submit"
-            @click="submit"
+            @click="submit()"
           >
-            {{ saving ? "保存中..." : mode === "add" ? "确认添加" : "保存修改" }}
+            {{ saving === "save" ? "保存中..." : mode === "add" ? "确认添加" : "保存修改" }}
+          </UButton>
+          <UButton
+            v-if="mode === 'edit'"
+            color="primary"
+            icon="i-lucide-play"
+            :loading="saving === 'run'"
+            :disabled="!canSubmit"
+            data-testid="task-submit-run"
+            @click="submit(true)"
+          >
+            {{ saving === "run" ? "保存中..." : "保存并运行" }}
           </UButton>
         </div>
       </div>

@@ -364,6 +364,29 @@ describe("TasksTab", () => {
     expect(w.get('[role="status"]').text()).toContain("任务已更新");
   });
 
+  it("edits a running task and can save and run immediately", async () => {
+    const runningTask = { ...baseTask, status: "running", result: null };
+    seedTasksMocks([runningTask]);
+    mocks.project.mockResolvedValue(ctx);
+    mocks.updateTask.mockResolvedValue({ ...runningTask, status: "idle", buyer: "李四" });
+    mocks.startTask.mockResolvedValue({ ...runningTask, buyer: "李四" });
+    const w = mountView(TasksTab);
+    await flushPromises();
+    await w.get('[data-testid="task-menu"]').trigger("click");
+    clickMenuItem("edit-task");
+    await flushPromises();
+    expect(w.get('[data-testid="edit-running-alert"]').text()).toContain("保存并运行");
+    await w.get('[data-testid="buyer-name"]').setValue("李四");
+    mocks.tasks.mockResolvedValue([{ ...runningTask, buyer: "李四" }]);
+    await w.get('[data-testid="task-submit-run"]').trigger("click");
+    await flushPromises();
+    expect(mocks.updateTask).toHaveBeenCalledWith(1, expect.objectContaining({ buyer: "李四" }));
+    expect(mocks.startTask).toHaveBeenCalledWith(1);
+    expect(w.find('[data-testid="task-dialog"]').exists()).toBe(false);
+    expect(w.get('[role="status"]').text()).toContain("任务已更新并开始运行");
+    expect(w.get('[data-testid="task-card"]').text()).toContain("运行中");
+  });
+
   it("prefills task modal fields from history and remembers them after submit", async () => {
     seedTasksMocks([]);
     const twoAddressesCtx = {
