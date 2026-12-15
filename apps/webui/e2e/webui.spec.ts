@@ -165,6 +165,29 @@ test("settings persist across reloads", async ({ page }) => {
   await expect(page.getByTestId("setting-notifyRetries")).toHaveValue("1");
 });
 
+test("detaches hidden password fields when leaving the settings tab", async ({
+  page,
+  blockedRequests,
+}) => {
+  await page.goto("/");
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+
+  const settingsLoaded = page.waitForResponse(
+    (response) => response.url().includes("/api/settings") && response.request().method() === "GET",
+  );
+  await page.locator(tab("推送设置")).click();
+  await settingsLoaded;
+  await expect(page.locator('input[type="password"]')).toHaveCount(5);
+  await page.getByTestId("setting-barkToken").fill("keep-alive-draft");
+
+  await page.locator(tab("抢票任务")).click();
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+
+  await page.locator(tab("推送设置")).click();
+  await expect(page.getByTestId("setting-barkToken")).toHaveValue("keep-alive-draft");
+  expect(blockedRequests).toEqual([]);
+});
+
 test("update check and problems tab", async ({ page }) => {
   await page.goto("/");
   await page.locator(tab("检查更新")).click();

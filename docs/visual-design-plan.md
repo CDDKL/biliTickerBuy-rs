@@ -67,3 +67,4 @@ Living visible design plan for the biliTickerBuy-rs Web UI. Agents update this f
 | 2026-12-15 | Default task request interval raised to 1000ms in the add/edit modal |
 | 2026-12-15 | Per-task Clash proxy egress toggle/hint, task and modal conflict warnings, and `clashProxyMaxPorts` setting with proxy-tab warnings |
 | 2026-12-15 | Active header tab underline hugs the tab trigger so wrapped header rows keep the underline under the active title |
+| 2026-12-15 | Inactive tabs are KeepAlive-cached without staying in the DOM, so hidden push-settings password fields no longer trigger browser save-account prompts from the task modal |

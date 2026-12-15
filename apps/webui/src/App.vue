@@ -24,6 +24,9 @@ const current = computed<TabId>({
 /** Tab metadata in the shape expected by UTabs (without internal view components). */
 const tabItems = computed(() => tabs.map(({ id, label, icon }) => ({ label, value: id, icon })));
 
+/** Tab definition for the active route; KeepAlive caches its component without keeping hidden form fields in the DOM. */
+const activeTab = computed(() => tabs.find((tab) => tab.id === current.value) ?? tabs[0]);
+
 /** Maps the active theme to a matching Lucide icon. */
 const themeIcon = computed(() => (theme.mode.value === "dark" ? "i-lucide-moon" : "i-lucide-sun"));
 </script>
@@ -76,11 +79,11 @@ const themeIcon = computed(() => (theme.mode.value === "dark" ? "i-lucide-moon" 
       </header>
 
       <main class="mx-auto max-w-6xl px-4 py-6">
-        <template v-for="t in tabs" :key="t.id">
-          <section v-show="current === t.id" role="tabpanel" :data-tab="t.id">
-            <component :is="t.comp" />
-          </section>
-        </template>
+        <section role="tabpanel" :data-tab="current">
+          <KeepAlive>
+            <component :is="activeTab.comp" :key="activeTab.id" />
+          </KeepAlive>
+        </section>
       </main>
     </div>
   </UApp>
