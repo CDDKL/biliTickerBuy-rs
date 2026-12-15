@@ -10,7 +10,7 @@ import UInput from "@nuxt/ui/components/Input.vue";
 import UModal from "@nuxt/ui/components/Modal.vue";
 import type { ModalProps } from "@nuxt/ui/components/Modal.vue";
 import USelect from "@nuxt/ui/components/Select.vue";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import HistoryInput from "../components/HistoryInput.vue";
 import {
   api,
@@ -22,6 +22,7 @@ import {
 } from "../lib/api.ts";
 import { beijingNow, validateStartTime, yuan } from "../lib/format.ts";
 import { useHistory } from "../lib/history.ts";
+import { isProjectInputQueryable } from "../lib/projectInput.ts";
 import { useProjectHistory } from "../lib/projectHistory.ts";
 import {
   clearTaskDraft,
@@ -155,13 +156,14 @@ watch(
 function resetAddDraft() {
   suppressPersist = true;
   clearTaskDraft();
+  if (autoQueryTimer) {
+    clearTimeout(autoQueryTimer);
+    autoQueryTimer = undefined;
+  }
   accountUid.value = defaultAccountUid();
   projectInput.value = "";
-  date.value = "";
-  ctx.value = null;
-  ticketIndex.value = undefined;
-  buyerIdx.value = [];
-  addressIndex.value = 0;
+  clearContext();
+  lastAutoQueryKey = "";
   buyer.value = buyerHistory.latest.value;
   tel.value = telHistory.latest.value;
   timeStart.value = "";
@@ -299,11 +301,32 @@ async function run(fn: () => Promise<void>) {
   }
 }
 
+const AUTO_QUERY_DELAY_MS = 500;
+let autoQueryTimer: ReturnType<typeof setTimeout> | undefined;
+let queryToken = 0;
+let lastAutoQueryKey = "";
+
+/** Clears project-dependent selections and ignores any in-flight lookup. */
+function clearContext() {
+  queryToken++;
+  loading.value = false;
+  ctx.value = null;
+  ticketIndex.value = undefined;
+  buyerIdx.value = [];
+  addressIndex.value = 0;
+  date.value = "";
+}
+
 /** Queries the selected account's project context; optionally preserves current selection. */
 const query = (keepSelection = false) =>
   run(async () => {
+    if (autoQueryTimer) {
+      clearTimeout(autoQueryTimer);
+      autoQueryTimer = undefined;
+    }
     if (!accountUid.value) throw new Error("请先选择账号");
     if (!projectInput.value.trim()) throw new Error("请输入活动链接或 ID");
+    const token = ++queryToken;
     loading.value = true;
     try {
       const result = await api.project(
@@ -311,6 +334,7 @@ const query = (keepSelection = false) =>
         date.value || undefined,
         accountUid.value,
       );
+      if (token !== queryToken) return;
       const previous = keepSelection
         ? {
             ticket: ticketIndex.value,
@@ -319,6 +343,7 @@ const query = (keepSelection = false) =>
           }
         : null;
       ctx.value = result;
+      lastAutoQueryKey = `${accountUid.value}|${projectInput.value.trim()}`;
       projectHistory.add({
         project_id: result.project_id,
         project_name: result.project_name,
@@ -340,20 +365,47 @@ const query = (keepSelection = false) =>
         addressIndex.value = cachedIndex >= 0 ? cachedIndex : 0;
       }
     } catch (e) {
+      if (token !== queryToken) return;
       ctx.value = null;
       throw e;
     } finally {
-      loading.value = false;
+      if (token === queryToken) loading.value = false;
     }
   });
 
+/** Auto-queries once the input is a complete activity id/link and account is selected. */
+function scheduleAutoQuery() {
+  if (autoQueryTimer) {
+    clearTimeout(autoQueryTimer);
+    autoQueryTimer = undefined;
+  }
+  const input = projectInput.value.trim();
+  if (!isProjectInputQueryable(input)) {
+    clearContext();
+    error.value = "";
+    lastAutoQueryKey = "";
+    return;
+  }
+  if (!accountUid.value) return;
+  const key = `${accountUid.value}|${input}`;
+  if (key === lastAutoQueryKey) return;
+  autoQueryTimer = setTimeout(() => {
+    autoQueryTimer = undefined;
+    lastAutoQueryKey = `${accountUid.value}|${projectInput.value.trim()}`;
+    void query();
+  }, AUTO_QUERY_DELAY_MS);
+}
+
+watch([projectInput, accountUid], scheduleAutoQuery);
+
 /** Clears project-dependent selection when the chosen account changes. */
 function onAccountChange() {
-  ctx.value = null;
-  ticketIndex.value = undefined;
-  buyerIdx.value = [];
-  addressIndex.value = 0;
-  date.value = "";
+  if (autoQueryTimer) {
+    clearTimeout(autoQueryTimer);
+    autoQueryTimer = undefined;
+  }
+  clearContext();
+  lastAutoQueryKey = "";
 }
 
 /** Closes the modal when the underlying dialog requests it (escape or overlay click). */
@@ -413,7 +465,23 @@ const submit = () =>
   });
 
 onMounted(() => {
-  if (props.mode === "edit" && projectInput.value && accountUid.value) query(true);
+  if (props.mode === "edit" && projectInput.value && accountUid.value) {
+    query(true);
+    return;
+  }
+  if (
+    props.mode === "add" &&
+    !ctx.value &&
+    accountUid.value &&
+    isProjectInputQueryable(projectInput.value)
+  ) {
+    scheduleAutoQuery();
+  }
+});
+
+onBeforeUnmount(() => {
+  if (autoQueryTimer) clearTimeout(autoQueryTimer);
+  queryToken++;
 });
 </script>
 

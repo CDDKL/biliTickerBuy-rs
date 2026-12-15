@@ -464,6 +464,39 @@ describe("TasksTab", () => {
     await flushPromises();
   });
 
+  it("auto-queries recognized activity links and numeric ids without clicking query", async () => {
+    vi.useFakeTimers();
+    try {
+      seedTasksMocks([]);
+      mocks.project.mockResolvedValue(ctx);
+      const w = mountView(TasksTab);
+      await flushPromises();
+      await w.get('[data-testid="add-task"]').trigger("click");
+      const link = "https://show.bilibili.com/platform/detail.html?id=77";
+      await w.get('[data-testid="project-input"]').setValue(link);
+      await flushPromises();
+      expect(mocks.project).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+      expect(mocks.project).toHaveBeenCalledWith(link, undefined, "10001");
+      expect(w.get('[data-testid="task-dialog"]').text()).toContain("BW 2026");
+      expect(w.get('[data-testid="ticket-select"]').text()).toContain("Day1 - VIP");
+
+      await w.get('[data-testid="project-input"]').setValue("not-a-link");
+      await flushPromises();
+      expect(w.get('[data-testid="task-dialog"]').text()).not.toContain("BW 2026");
+
+      await w.get('[data-testid="project-input"]').setValue("77");
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(500);
+      await flushPromises();
+      expect(mocks.project).toHaveBeenLastCalledWith("77", undefined, "10001");
+      expect(w.get('[data-testid="task-dialog"]').text()).toContain("BW 2026");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("caches the add-task form draft across closes and resets on clear", async () => {
     seedTasksMocks([]);
     mocks.project.mockResolvedValue(ctx);
